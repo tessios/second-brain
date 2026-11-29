@@ -244,7 +244,7 @@ export function createGraph(canvas, graph, opt = {}) {
       if (n.hub || !visible(n) || !lit(n)) continue;
       const isFocus = focus === n;
       const near = hi && litSet.has(n.id);
-      if (!(isFocus || near || view.k > 1.0)) continue;
+      if (!(isFocus || near || view.k > 0.85 || nbr.get(n.id).size <= 1)) continue;
       const txt = clip(n.label, 22);
       const w = ctx.measureText(txt).width;
       const x = n.x - w / 2, y = n.y + n.r + 3 / clampK(view.k);

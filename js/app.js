@@ -1,5 +1,5 @@
 import { buildGraph, createGraph } from './graph.js';
-import { SOURCES, srcLabel, srcColor, normalizeItem, parseFile, parseText, parseBundle, extractKeywords, stats } from './data.js';
+import { SOURCES, srcLabel, srcColor, normalizeItem, parseFile, parseText, parseBundle, extractKeywords, stats, sourceCounts, topicCounts, topicColor, pruneKeywords, FALLBACK_TOPIC } from './data.js';
 import { store } from './store.js';
 import { drive } from './drive-sync.js';
 
@@ -37,11 +37,12 @@ async function boot() {
       mode = 'sample';
     } catch { items = []; mode = 'local'; }
   }
+  pruneKeywords(items);
   build();
   wire();
   renderAll();
   const layout = await store.getMeta('layout');
-  if (layout && graph) graph.restore(layout);
+  if (layout && layout.v === LAYOUT_V && graph) graph.restore(layout.pos || []);
   setTimeout(() => $('#hint')?.classList.add('gone'), 6500);
   // 시뮬레이션이 자리를 잡으면 화면에 꽉 차게
   setTimeout(() => { graph?.fit(96); }, 260);
@@ -52,7 +53,7 @@ async function boot() {
 function build() {
   if (graph) { graph.destroy(); graph = null; }
   const g = buildGraph(items);
-  graph = createGraph(el.canvas, g, { colorOf: n => (n.hub ? '#8b93a1' : srcColor(n.source)) });
+  graph = createGraph(el.canvas, g, { colorOf: n => topicColor(n.cluster) });
   graph.on('select', node => {
     panelNode = node;
     if (node) openPanel(node);
@@ -60,10 +61,13 @@ function build() {
   });
   graph.on('moved', debounce(saveLayout, 500));
   graph.settle(items.length > 220 ? 160 : 280);
+  // 캔버스 크기가 잡힌 뒤에 화면에 꽉 차게 (fit을 너무 일찍 부르면 크기를 몰라 축소된다)
+  setTimeout(() => { if (graph) graph.fit(52); }, 120);
   window.__sb = { graph, get items() { return items; }, get mode() { return mode; } };
 }
 
-const saveLayout = () => { if (graph) store.setMeta('layout', graph.positions()); };
+const LAYOUT_V = 2;
+const saveLayout = () => { if (graph) store.setMeta('layout', { v: LAYOUT_V, pos: graph.positions() }); };
 
 /* ───────────── 렌더 ───────────── */
 function renderAll() {
@@ -77,21 +81,32 @@ function renderAll() {
   applyFilter();
 }
 
-function counts() {
-  const m = new Map();
-  items.forEach(i => m.set(i.source, (m.get(i.source) || 0) + 1));
-  return m;
-}
+const counts = () => sourceCounts(items);
 
 function renderLegend() {
   const c = counts();
+  const total = items.length;
   const rows = Object.keys(SOURCES).filter(s => c.get(s))
     .sort((a, b) => c.get(b) - c.get(a))
     .map(s => `<button class="legend-row" data-src="${s}" aria-pressed="${filterSource === s}">
-        <i style="background:${srcColor(s)}"></i><span>${srcLabel(s)}</span><b>${c.get(s)}</b></button>`).join('');
-  el.legend.innerHTML = `<h4>소스</h4>${rows || '<div class="legend-foot">데이터 없음</div>'}
-    <div class="legend-foot">누르면 연결이 열립니다</div>`;
+        <i class="dot-src" data-src="${s}"></i><span>${srcLabel(s)}</span><b>${c.get(s)}</b></button>`).join('');
+
+  const tc = [...topicCounts(items).entries()].sort((a, b) => b[1] - a[1]);
+  const max = window.innerWidth < 720 ? 4 : 8;
+  const keys = tc.slice(0, max).map(([t, n]) =>
+    `<button class="cluster-key" data-topic="${esc(t)}" title="${esc(t)} ${n}건">
+       <i style="background:${topicColor(t)}"></i><span>${esc(t)}</span></button>`).join('');
+  const more = tc.length > max ? `<span class="cluster-more">+${tc.length - max}</span>` : '';
+
+  el.legend.innerHTML = `
+    <h4>소스 <span class="legend-sum">${total}</span></h4>
+    ${rows || '<div class="legend-foot">데이터 없음</div>'}
+    <div class="cluster-block">
+      <h5>성단 <span>${tc.length}</span></h5>
+      <div class="cluster-keys">${keys}${more}</div>
+    </div>`;
   el.legend.querySelectorAll('[data-src]').forEach(b => b.onclick = () => setSource(b.dataset.src));
+  el.legend.querySelectorAll('[data-topic]').forEach(b => b.onclick = () => showHub(b.dataset.topic));
 }
 
 function renderChips() {
@@ -105,10 +120,11 @@ function renderChips() {
 function renderMetrics() {
   const st = stats(items);
   const links = graph?.linkCount ?? 0;
+  const hubs = graph?.hubCount ?? st.topics;
   el.metrics.innerHTML = `
     <div class="metric"><b>${st.items}</b><span>메모</span></div>
     <div class="metric"><b>${links}</b><span>연결</span></div>
-    <div class="metric"><b>${st.topics}</b><span>주제</span></div>
+    <div class="metric"><b>${hubs}</b><span>주제</span></div>
     <div class="metric"><b>${st.sources}</b><span>소스</span></div>`;
 }
 
@@ -146,12 +162,11 @@ function renderTimeline() {
 }
 
 function renderExplore() {
-  const df = new Map();
-  items.forEach(i => (i.keywords || []).forEach(k => df.set(k, (df.get(k) || 0) + 1)));
-  const topics = [...df.entries()].filter(([, n]) => n >= 2).sort((a, b) => b[1] - a[1]).slice(0, 30);
-  $('#topicCount').textContent = `${df.size}개`;
-  el.topicCloud.innerHTML = topics.map(([k, n]) =>
-    `<button class="topic" data-kw="${esc(k)}">${esc(k)}<b>${n}</b></button>`).join('') || '<span class="muted small">아직 주제가 없습니다.</span>';
+  const tc = [...topicCounts(items).entries()].sort((a, b) => b[1] - a[1]);
+  $('#topicCount').textContent = `${tc.length}개 성단`;
+  el.topicCloud.innerHTML = tc.map(([t, n]) =>
+    `<button class="topic" data-kw="${esc(t)}"><i style="background:${topicColor(t)}"></i>${esc(t)}<b>${n}</b></button>`).join('')
+    || '<span class="muted small">아직 주제가 없습니다.</span>';
   el.topicCloud.querySelectorAll('[data-kw]').forEach(b => b.onclick = () => showHub(b.dataset.kw));
 
   const list = [...items].sort(byDate).reverse();
@@ -250,6 +265,7 @@ async function applyDriveBundle(r) {
     await store.remove(id); map.delete(id);
   }
   items = [...map.values()];
+  pruneKeywords(items);
   closePanel(); build(); renderAll();
   return added;
 }
@@ -350,8 +366,8 @@ function openPanel(node) {
     const k = node.label;
     const rel = graph.neighbors(node.id).filter(n => !n.hub);
     el.panelBody.innerHTML = `
-      <div class="p-src"><i style="background:#8b93a1"></i>주제</div>
-      <h2>#${esc(k)}</h2>
+      <div class="p-src"><i style="background:${topicColor(k)}"></i>성단</div>
+      <h2>${esc(k)}</h2>
       <div class="p-meta"><span>메모 ${rel.length}건 연결</span></div>
       <div class="p-sec"><h4>연결된 메모</h4><div class="p-rel">
         ${rel.map(n => `<button data-id="${esc(n.id)}">${esc(n.label)}<span>${esc(srcLabel(n.source))} · ${shortDate(n.data?.date)}</span></button>`).join('') || '<span class="muted small">연결이 없습니다.</span>'}
@@ -367,7 +383,9 @@ function openPanel(node) {
       <div class="p-meta">${meta.map(m => `<span>${esc(m)}</span>`).join('')}</div>
       ${it.summary ? `<p class="p-sum">${esc(it.summary)}</p>` : ''}
       ${(it.bullets || []).length ? `<ul class="p-bullets">${it.bullets.map(b => `<li>${esc(b)}</li>`).join('')}</ul>` : ''}
-      ${(it.keywords || []).length ? `<div class="p-sec"><h4>주제</h4><div class="p-kw">${it.keywords.map(k => `<button data-kw="${esc(k)}">${esc(k)}</button>`).join('')}</div></div>` : ''}
+      ${((it.topics || []).length || (it.keywords || []).length) ? `<div class="p-sec"><h4>주제</h4><div class="p-kw">
+        ${(it.topics || []).map(t => `<button class="t" data-kw="${esc(t)}" style="border-color:${topicColor(t)}66">${esc(t)}</button>`).join('')}
+        ${(it.keywords || []).map(k => `<button data-kw="${esc(k)}">${esc(k)}</button>`).join('')}</div></div>` : ''}
       <div class="p-sec"><h4>연결된 메모 ${rel.length}</h4><div class="p-rel">
         ${rel.slice(0, 8).map(n => `<button data-id="${esc(n.id)}">${esc(n.label)}<span>${esc(srcLabel(n.source))} · ${shortDate(n.data?.date)}</span></button>`).join('') || '<span class="muted small">아직 연결이 없습니다.</span>'}
       </div></div>
@@ -400,8 +418,11 @@ function focusItem(id) {
 }
 function showHub(k) {
   go('graph');
-  const n = graph.node('k:' + k);
-  if (n) graph.focus(n.id, 1.2); else toast('이 주제는 아직 그래프에 없습니다');
+  if (graph.node('t:' + k)) { setTimeout(() => graph.focusCluster(k, 1.1), 30); return; }
+  // 성단이 아닌 키워드는 검색으로 넘긴다
+  query = k; el.q.value = k; el.qClear.hidden = false;
+  applyFilter();
+  toast(`‘${k}’ 검색`);
 }
 
 async function removeItem(id) {
@@ -422,6 +443,7 @@ async function addItems(newItems, { announce = true } = {}) {
   const map = new Map(items.map(i => [i.id, i]));
   list.forEach(i => map.set(i.id, i));
   items = [...map.values()];
+  pruneKeywords(items);
   closePanel(); build(); renderAll();
   if (announce) toast(`${list.length}건을 가져왔습니다 · 이 브라우저에만 저장됨`);
   return list.length;

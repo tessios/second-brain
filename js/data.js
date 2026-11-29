@@ -1,106 +1,60 @@
-/* data.js — 소스 정의, 가져오기 파서, 키워드 추출 */
+/* data.js — 소스 정의, 가져오기 파서, 주제·키워드 정리 */
+
+import { tagItem, topicsOf, extractKeywords as extractKw, topicColor, FALLBACK_TOPIC } from './topics.js';
+
+export { extractKw as extractKeywords };
+export { topicColor, topicsOf, FALLBACK_TOPIC };
 
 export const SOURCES = {
-  hemory:    { label: 'Hemory 녹음',   color: '#E9A23B' },
+  hemory:    { label: 'Hemory 녹음',    color: '#E9A23B' },
   clovanote: { label: '클로바노트·통화', color: '#B49BFF' },
-  keep:      { label: 'Google Keep',   color: '#5BE49B' },
-  doc:       { label: '문서·메모',      color: '#68C7F2' },
-  memo:      { label: '빠른 메모',      color: '#F08A8A' }
+  keep:      { label: 'Google Keep',    color: '#5BE49B' },
+  doc:       { label: '문서·메모',       color: '#68C7F2' },
+  memo:      { label: '빠른 메모',       color: '#F08A8A' }
+};
+
+/* 번들·가져오기 파일마다 다르게 적히는 소스 이름을 하나로 모은다.
+   (클로바노트 번들은 'clova'로 오고, 통화녹음은 'clovanote'로 와서 범례에서 242건이 빠지던 문제) */
+const SOURCE_ALIAS = {
+  clova: 'clovanote', 'clova-note': 'clovanote', clovanotes: 'clovanote', call: 'clovanote', 통화: 'clovanote',
+  hemory: 'hemory', recording: 'hemory', 'hemory-rec': 'hemory',
+  keep: 'keep', 'google-keep': 'keep',
+  doc: 'doc', document: 'doc', docs: 'doc', file: 'doc',
+  memo: 'memo', note: 'memo', quick: 'memo', text: 'memo', txt: 'memo'
+};
+
+export const normSource = s => {
+  const k = String(s || '').trim().toLowerCase();
+  return SOURCE_ALIAS[k] || (SOURCES[k] ? k : 'memo');
 };
 
 export const srcLabel = s => (SOURCES[s] || { label: s }).label;
 export const srcColor = s => (SOURCES[s] || { color: '#9aa4b2' }).color;
 
-/* 주제 묶음 규칙 — 키워드가 아래 낱말을 포함하면 대표 주제를 하나 붙인다.
-   (형태소 분석 없이 규칙 기반. 필요하면 이 표만 고치면 된다.) */
-export const TOPIC_RULES = [
-  ['품질보증', ['품질보증', '품질', 'QA', '감사', '시정조치', '개선권고']],
-  ['검사', ['검사', '시험', '입회', 'NDT', '비파괴', '성적서']],
-  ['교육', ['교육', '훈련', '교안', '강의', '부임']],
-  ['용접', ['용접', 'WPS', 'TIG', '배관', '비드']],
-  ['자재', ['자재', '수입', '검수', '구매', '납품']],
-  ['일정', ['일정', '계획', '스케줄', '납기']],
-  ['보고서', ['보고서', '회의록', '문서', '양식']],
-  ['시스템', ['데이터', 'PMIS', '시스템', '앱', '플랫폼', 'ICAPS']],
-  ['안전', ['안전', '위험', '환경', '보건']],
-  ['인증', ['인증', 'ASME', 'CGID', 'API', 'KINS', '위변조']],
-  ['협력사', ['협력사', '업체', '견적', '계약']],
-  ['자격', ['자격', '심사', '선임']],
-  ['프로젝트', ['프로젝트', '기획', '개발', '출시']],
-  ['생활', ['가족', '주말', '여행', '숙소', '책', '취미']]
-];
-
-function topicsOf(keywords, text) {
-  const hay = (keywords.join(' ') + ' ' + (text || '')).toLowerCase();
-  const out = [];
-  for (const [label, words] of TOPIC_RULES) {
-    if (out.length >= 3) break;
-    if (words.some(w => hay.includes(w.toLowerCase()))) out.push(label);
-  }
-  return out;
-}
-
-export const NOISE_KW = new Set(['화자 1','화자 2','화자1','화자2','화자','녹음','음성','음성 메모','메모','업무','업무메모','업무 메모','확인','대화','발언','단문','시각','정보 기록','일상','기타','작동','미팅','회의']);
-
-const STOP = new Set(('그리고 그래서 그런데 하지만 그러나 저는 제가 우리 이거 그거 저거 것 수 등 및 좀 더 잘 안 못 왜 뭐 네 예 아니 그럼 이제 아직 다시 계속 정말 너무 많이 같은 이런 저런 그런 있는 없는 합니다 했습니다 입니다 습니다 오늘 내일 어제 지금 여기 거기 그것 이번 다음 지난 때 좀더 조금 잠깐 얘기 이야기 생각 부분 정도 경우 대한 위해 통해 관련 대해서 대하여 그리고서 그리고요 근데 그래가지고 음 어 저기 뭔가 좀더 해서 하는 하고 했다 한다 되는 된다 있는데 없는데 같다 이다 아니다 맞다 그렇다 이렇게 그렇게 저렇게 어떻게 뭐지 뭐야 뭐가 뭘 누가 언제 어디서 왜냐하면 것임 거임 겁니다 것입니다 것 같아요 같습니다 합니다 했고 하고요').split(/\s+/).filter(Boolean));
-
-const SUFFIX = ['으로서', '으로써', '에서는', '에게서', '이라고', '라고는', '에서', '으로', '에게', '까지', '부터', '보다', '처럼', '하고', '한테', '이나', '거나', '지만', '는데', '은', '는', '이', '가', '을', '를', '의', '에', '와', '과', '도', '만', '로', '들', '요'];
-
-function stripKo(w) {
-  let out = w;
-  for (const s of SUFFIX) {
-    if (out.length > s.length + 1 && out.endsWith(s)) { out = out.slice(0, -s.length); break; }
-  }
-  return out;
-}
-
-export function extractKeywords(text, limit = 7) {
-  if (!text) return [];
-  const tags = [...String(text).matchAll(/#([가-힣A-Za-z0-9_]{2,20})/g)].map(m => m[1]);
-  const clean = String(text).replace(/#[가-힣A-Za-z0-9_]+/g, ' ');
-  const counts = new Map();
-  for (const raw of clean.split(/[^0-9A-Za-z가-힣]+/)) {
-    let w = raw.trim();
-    if (w.length < 2) continue;
-    if (/^\d+$/.test(w)) continue;
-    if (/^[A-Za-z]+$/.test(w) && w.length < 4) {
-      w = w.toUpperCase();               // ASME, WPS, PMI 같은 약어는 살림
-      if (!/^[A-Z]{2,5}$/.test(w)) continue;
-    } else if (/[가-힣]/.test(w)) {
-      w = stripKo(w);
-      if (w.length < 2) continue;
-      if (STOP.has(w)) continue;
-    } else continue;
-    if (STOP.has(w)) continue;
-    counts.set(w, (counts.get(w) || 0) + 1);
-  }
-  const ranked = [...counts.entries()]
-    .sort((a, b) => b[1] - a[1] || b[0].length - a[0].length)
-    .map(([w]) => w);
-  return [...new Set([...tags, ...ranked])].slice(0, limit);
-}
+const NOISE_KW = new Set(['화자 1', '화자 2', '화자1', '화자2', '화자', '녹음', '음성', '음성 메모', '메모', '업무', '업무메모', '업무 메모', '확인', '대화', '발언', '단문', '시각', '정보 기록', '일상', '기타', '작동', '미팅', '회의']);
 
 export function normalizeItem(raw, fallbackSource = 'memo') {
   const id = String(raw.id || raw.uuid || `imp-${Math.random().toString(36).slice(2, 10)}`);
-  const text = [raw.title, raw.summary, raw.body, (raw.bullets || []).join(' ')].filter(Boolean).join(' ');
-  const keywords = (Array.isArray(raw.keywords) && raw.keywords.length
-    ? raw.keywords.map(k => String(k).replace(/^#/, ''))
-    : extractKeywords(text))
-    .filter(k => k && !NOISE_KW.has(k) && !/^[\d\-()\s]{5,}$/.test(k))
-    .slice(0, 8);
-  const topics = topicsOf(keywords, (raw.title || '') + ' ' + (raw.summary || ''));
+  const text = [raw.title, raw.summary, raw.body, (raw.bullets || []).join(' '), raw.transcript].filter(Boolean).join(' ');
+  const title = (raw.title || '').trim();
+  // 제목에 나온 주제어는 두 배로 세게 (요약·본문은 회담체가 많아 흐릿하다)
+  const tagged = tagItem(raw, [title, title, raw.summary, (raw.bullets || []).join(' '), raw.body, raw.transcript].filter(Boolean).join(' '));
+  const keywords = tagged.keywords.filter(k => k && !NOISE_KW.has(k) && !/^[\d\-()\s]{5,}$/.test(k)).slice(0, 8);
   const date = (raw.date || raw.created || raw.started_at || '').slice(0, 10);
   return {
     id,
-    source: raw.source || fallbackSource,
+    source: normSource(raw.source || fallbackSource),
     kind: raw.kind || raw.type || 'memo',
-    title: (raw.title || '').trim() || previewText(raw.summary || raw.body) || '제목 없는 메모',
+    title: title || previewText(raw.summary || raw.body) || '제목 없는 메모',
     date,
     time: raw.time || (raw.started_at ? raw.started_at.slice(11, 16) : '') || '',
     duration: Number(raw.duration || raw.duration_sec || 0),
     summary: (raw.summary || raw.one_line || raw.body || '').trim().slice(0, 600),
     bullets: Array.isArray(raw.bullets) ? raw.bullets.slice(0, 6) : [],
-    keywords: [...new Set([...topics, ...keywords])].slice(0, 9),
+    topics: tagged.topics,
+    topicScores: tagged.scores.slice(0, 3),
+    cluster: tagged.topics[0] || FALLBACK_TOPIC.label,
+    keywords,
     decisions: Number(raw.decisions || 0),
     actions: Number(raw.actions || 0),
     speakers: Number(raw.speakers || 0),
@@ -195,9 +149,46 @@ export async function parseFile(file) {
   return parseText(text, name);
 }
 
+/* 소스별 건수(범례·칩) — 합이 전체와 같아야 한다 */
+export function sourceCounts(items) {
+  const m = new Map();
+  items.forEach(i => m.set(i.source, (m.get(i.source) || 0) + 1));
+  return m;
+}
+
+export function topicCounts(items) {
+  const m = new Map();
+  items.forEach(i => {
+    const t = (i.topics && i.topics[0]) || FALLBACK_TOPIC.label;
+    m.set(t, (m.get(t) || 0) + 1);
+  });
+  return m;
+}
+
+/* 데이터 기반 불용어: 전체의 25% 넘게 등장하거나 여러 성단에 퍼진 키워드는 검색 가치가 없다 */
+export function pruneKeywords(items) {
+  const N = Math.max(items.length, 1);
+  const df = new Map(), clusters = new Map();
+  items.forEach(it => {
+    const cl = it.cluster || '';
+    new Set(it.keywords || []).forEach(k => {
+      df.set(k, (df.get(k) || 0) + 1);
+      if (!clusters.has(k)) clusters.set(k, new Set());
+      clusters.get(k).add(cl);
+    });
+  });
+  const drop = new Set();
+  for (const [k, n] of df) {
+    if (n / N > 0.25 && n >= 4) drop.add(k);
+    else if ((clusters.get(k)?.size || 0) >= 8) drop.add(k);
+  }
+  if (!drop.size) return 0;
+  items.forEach(it => { it.keywords = (it.keywords || []).filter(k => !drop.has(k)); });
+  return drop.size;
+}
+
 export function stats(items) {
   const sources = new Set(items.map(i => i.source));
-  const kw = new Set();
-  items.forEach(i => (i.keywords || []).forEach(k => kw.add(k)));
-  return { items: items.length, topics: kw.size, sources: sources.size };
+  const topics = new Set(items.map(i => i.cluster || FALLBACK_TOPIC.label));
+  return { items: items.length, topics: topics.size, sources: sources.size };
 }

@@ -279,8 +279,12 @@ function handleDriveError(e, { silent = false, manual = false } = {}) {
   else driveUI.state = 'err';
   driveUI.error = (e && e.message) || '연결을 확인하지 못했습니다';
   if (code === 'file_missing') driveUI.error = `드라이브에 ${'second_brain_bundle.json'} 파일이 없습니다.`;
-  if (code === 'needs_reconnect' || code === 'gis_missing' || code === 'timeout' || code === 'unauthorized') {
+  if (code === 'needs_reconnect' || code === 'unauthorized') {
     driveUI.error = 'Google 연결이 만료됐습니다. 다시 연결해 주세요.';
+  } else if (code === 'timeout' || code === 'popup_failed' || code === 'popup_closed') {
+    driveUI.error = 'Google 로그인 창이 열리지 않았습니다. 팝업 차단을 풀고 다시 눌러 주세요.';
+  } else if (code === 'gis_missing') {
+    driveUI.error = 'Google 로그인 스크립트를 불러오지 못했습니다. 잠시 뒤 다시 시도해 주세요.';
   }
   renderDrive();
   if (manual) toast(driveUI.error);

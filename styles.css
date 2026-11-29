@@ -31,8 +31,10 @@ h1, h2, h3 { margin: 0; font-weight: 650; letter-spacing: -0.01em; }
 
 /* ── 상단 바 ── */
 .topbar {
-  position: fixed; inset: 0 0 auto 0; height: var(--topbar); z-index: 30;
-  display: flex; align-items: center; gap: 28px; padding: 0 20px;
+  position: fixed; inset: 0 0 auto 0; z-index: 30;
+  height: calc(var(--topbar) + env(safe-area-inset-top));
+  padding: env(safe-area-inset-top) max(20px, env(safe-area-inset-right)) 0 max(20px, env(safe-area-inset-left));
+  display: flex; align-items: center; gap: 28px;
   background: rgba(255,255,255,.92); backdrop-filter: blur(12px);
   border-bottom: 1px solid var(--line);
 }
@@ -104,7 +106,7 @@ h1, h2, h3 { margin: 0; font-weight: 650; letter-spacing: -0.01em; }
 .btn.danger:hover { background: #fef3f2; border-color: #fad4cf; }
 
 /* ── 뷰 ── */
-main { padding-top: var(--topbar); height: 100dvh; }
+main { padding-top: calc(var(--topbar) + env(safe-area-inset-top)); height: 100dvh; }
 .view { display: none; height: 100%; }
 .view.on { display: block; }
 

@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Second Brain">
+  <title>Second Brain</title>
+  <defs>
+    <radialGradient id="glow" cx="50%" cy="50%" r="58.6%">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.055"/>
+      <stop offset="0.5" stop-color="#ffffff" stop-opacity="0.018"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="512" height="512" fill="#0B0D10"/>
+  <circle cx="256" cy="256" r="300" fill="url(#glow)"/>
+  <g stroke="#ffffff" stroke-linecap="round" fill="none">
+    <line x1="256" y1="88" x2="398.8" y2="165.7" stroke-width="2.4" stroke-opacity="0.2"/>
+    <line x1="398.8" y1="165.7" x2="386.2" y2="340" stroke-width="2.4" stroke-opacity="0.2"/>
+    <line x1="386.2" y1="340" x2="251.8" y2="426.1" stroke-width="2.4" stroke-opacity="0.18"/>
+    <line x1="251.8" y1="426.1" x2="121.6" y2="344.2" stroke-width="2.4" stroke-opacity="0.18"/>
+    <line x1="121.6" y1="344.2" x2="109" y2="174.1" stroke-width="2.4" stroke-opacity="0.2"/>
+    <line x1="109" y1="174.1" x2="256" y2="88" stroke-width="2.4" stroke-opacity="0.2"/>
+    <line x1="256" y1="256" x2="256" y2="88" stroke-width="3.8" stroke-opacity="0.42"/>
+    <line x1="256" y1="256" x2="398.8" y2="165.7" stroke-width="3.8" stroke-opacity="0.42"/>
+    <line x1="256" y1="256" x2="386.2" y2="340" stroke-width="3.8" stroke-opacity="0.42"/>
+    <line x1="256" y1="256" x2="251.8" y2="426.1" stroke-width="3.8" stroke-opacity="0.42"/>
+    <line x1="256" y1="256" x2="121.6" y2="344.2" stroke-width="3.8" stroke-opacity="0.42"/>
+    <line x1="256" y1="256" x2="109" y2="174.1" stroke-width="3.8" stroke-opacity="0.42"/>
+    <line x1="398.8" y1="165.7" x2="466" y2="258.1" stroke-width="2" stroke-opacity="0.17"/>
+    <line x1="386.2" y1="340" x2="325.3" y2="447.1" stroke-width="2" stroke-opacity="0.16"/>
+    <line x1="121.6" y1="344.2" x2="52.3" y2="253.9" stroke-width="2" stroke-opacity="0.16"/>
+    <line x1="251.8" y1="426.1" x2="167.8" y2="457.6" stroke-width="2" stroke-opacity="0.15"/>
+  </g>
+  <circle cx="466" cy="258.1" r="5.25" fill="#ffffff" fill-opacity="0.50"/>
+  <circle cx="325.3" cy="447.1" r="4.41" fill="#ffffff" fill-opacity="0.50"/>
+  <circle cx="52.3" cy="253.9" r="5.04" fill="#ffffff" fill-opacity="0.50"/>
+  <circle cx="167.8" cy="457.6" r="4.2" fill="#ffffff" fill-opacity="0.50"/>
+  <circle cx="256" cy="88" r="13.65" fill="#ffffff" fill-opacity="1.0"/>
+  <circle cx="398.8" cy="165.7" r="9.97" fill="#ffffff" fill-opacity="0.8"/>
+  <circle cx="386.2" cy="340" r="15.75" fill="#ffffff" fill-opacity="1.0"/>
+  <circle cx="251.8" cy="426.1" r="8.93" fill="#ffffff" fill-opacity="0.72"/>
+  <circle cx="121.6" cy="344.2" r="12.08" fill="#ffffff" fill-opacity="0.92"/>
+  <circle cx="109" cy="174.1" r="7.88" fill="#ffffff" fill-opacity="0.68"/>
+  <circle cx="256" cy="256" r="52.0" fill="none" stroke="#ffffff" stroke-width="2.8" stroke-opacity="0.32"/>
+  <circle cx="256" cy="256" r="26.0" fill="#ffffff"/>
+</svg>

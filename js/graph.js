@@ -247,6 +247,8 @@ export function createGraph(canvas, graph, opt = {}) {
       if (!(isFocus || near || view.k > 0.85 || nbr.get(n.id).size <= 1)) continue;
       const txt = clip(n.label, 22);
       const w = ctx.measureText(txt).width;
+      const sx = n.x * view.k + view.x, half = w * view.k / 2;
+      if (sx - half < 4 || sx + half > W - 4) continue;   // 화면 밖으로 잘리는 라벨은 생략
       const x = n.x - w / 2, y = n.y + n.r + 3 / clampK(view.k);
       if (overlap(x - 2, y, w + 4, fs * 1.2)) continue;
       boxes.push({ x: x - 2, y, w: w + 4, h: fs * 1.2 });

@@ -1,6 +1,7 @@
 import { buildGraph, createGraph } from './graph.js';
-import { SOURCES, srcLabel, srcColor, normalizeItem, parseFile, parseText, extractKeywords, stats } from './data.js';
+import { SOURCES, srcLabel, srcColor, normalizeItem, parseFile, parseText, parseBundle, extractKeywords, stats } from './data.js';
 import { store } from './store.js';
+import { drive } from './drive-sync.js';
 
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -18,7 +19,9 @@ const el = {
   panelScrim: $('#panelScrim'), modal: $('#modal'), toast: $('#toast'),
   timeline: $('#timelineList'), timelineMeta: $('#timelineMeta'),
   exploreList: $('#exploreList'), topicCloud: $('#topicCloud'), allCount: $('#allCount'),
-  dataChip: $('#dataChip'), storeInfo: $('#storeInfo')
+  dataChip: $('#dataChip'), storeInfo: $('#storeInfo'),
+  driveBtn: $('#btnDrive'), driveLabel: $('#driveLabel'), driveDot: $('#driveDot'),
+  driveInfo: $('#driveInfo'), driveErr: $('#driveErr'), driveSync: $('#btnDriveSync'), driveOff: $('#btnDriveOff')
 };
 
 /* ───────────── 데이터 ───────────── */
@@ -42,6 +45,8 @@ async function boot() {
   setTimeout(() => $('#hint')?.classList.add('gone'), 6500);
   // 시뮬레이션이 자리를 잡으면 화면에 꽉 차게
   setTimeout(() => { graph?.fit(96); }, 260);
+  // 드라이브는 화면이 뜬 뒤에 조용히 확인한다
+  initDrive();
 }
 
 function build() {
@@ -159,6 +164,155 @@ function renderExplore() {
       <span class="kw">${(it.keywords || []).slice(0, 5).map(k => `<span>${esc(k)}</span>`).join('')}</span>
     </button>`).join('') || '<p class="muted" style="padding:20px 0">가져온 메모가 없습니다.</p>';
   el.exploreList.querySelectorAll('[data-id]').forEach(b => b.onclick = () => focusItem(b.dataset.id));
+}
+
+/* ───────────── Google Drive 자동 동기화 ───────────── */
+const driveUI = { state: 'off', note: '', error: '' };
+let driveSyncing = false;
+const AUTO_SYNC_MS = 5 * 60 * 1000;
+function initDrive() {
+  drive.init();
+  renderDrive();
+  if (!drive.connected) return;
+  syncDrive({ silent: true });
+}
+
+function renderDrive() {
+  const st = driveUI.state;
+  const label = st === 'busy' ? 'Drive 확인 중' : st === 'on' ? 'Drive 최신' : st === 'err' ? 'Drive 다시 연결' : 'Drive 연결';
+  el.driveBtn.dataset.state = st;
+  el.driveLabel.textContent = label;
+  el.driveDot.dataset.state = st;
+  el.driveBtn.title = st === 'on'
+    ? `Google Drive 최신 · ${relTime(drive.lastSyncAt)} 확인${drive.email ? ' · ' + drive.email : ''}`
+    : st === 'err' ? (driveUI.error || 'Google Drive 연결을 확인해 주세요')
+      : 'Google Drive의 second_brain_bundle.json을 자동으로 가져옵니다';
+
+  el.driveSync.textContent = st === 'on' ? '지금 동기화' : st === 'err' ? '다시 연결' : drive.connected ? '지금 동기화' : 'Drive 연결';
+  el.driveOff.hidden = !drive.connected;
+
+  el.driveErr.hidden = !(st === 'err' && driveUI.error);
+  el.driveErr.textContent = driveUI.error || '';
+
+  if (st === 'on') {
+    const when = relTime(drive.lastSyncAt);
+    const gen = drive.generatedAt ? fmtStamp(drive.generatedAt) : '';
+    el.driveInfo.innerHTML = `Google Drive 연결됨${drive.email ? ` · ${esc(drive.email)}` : ''}`
+      + `<br>${when} 확인 · 드라이브 번들 ${gen}${driveUI.note ? ' · ' + esc(driveUI.note) : ''}`;
+  } else if (st === 'err') {
+    el.driveInfo.innerHTML = '드라이브를 확인하지 못했습니다. 아래 버튼으로 다시 연결하면 이어집니다.';
+  } else if (st === 'busy') {
+    el.driveInfo.innerHTML = driveUI.note ? esc(driveUI.note) : 'Google Drive에서 새 번들을 확인하는 중입니다.';
+  } else {
+    el.driveInfo.innerHTML = '드라이브의 <b>second_brain_bundle.json</b>을 열 때마다 확인해, 새 판이면 바로 반영합니다.';
+  }
+}
+
+async function syncDrive({ silent = false, manual = false } = {}) {
+  if (!drive.connected) { if (manual) return connectDrive(); return; }
+  if (driveSyncing) return;
+  driveSyncing = true;
+  driveUI.state = 'busy'; driveUI.error = ''; driveUI.note = ''; renderDrive();
+  try {
+    const r = await drive.sync();
+    if (r.updated) {
+      const added = await applyDriveBundle(r);
+      drive.commit(r, r.items.map(it => String(it.id || '')).filter(Boolean));
+      driveUI.state = 'on'; driveUI.note = '';
+      renderDrive();
+      if (!silent || added) toast(added ? `Drive에서 ${added}건 반영했습니다` : 'Drive 번들을 최신으로 맞췄습니다');
+    } else {
+      drive.commit(r, r.prevIds);
+      driveUI.state = 'on';
+      renderDrive();
+      if (manual) toast('이미 최신입니다');
+    }
+  } catch (e) {
+    handleDriveError(e, { silent, manual });
+  } finally {
+    driveSyncing = false;
+  }
+}
+
+async function applyDriveBundle(r) {
+  const incoming = parseBundle(r.items);
+  if (!incoming.length) return 0;
+  if (mode === 'sample') { await store.clear(); mode = 'local'; items = []; }
+  const before = new Set(items.map(i => i.id));
+  await store.put(incoming);
+  const map = new Map(items.map(i => [i.id, i]));
+  let added = 0;
+  incoming.forEach(it => { if (!before.has(it.id)) added++; map.set(it.id, it); });
+  // 지난번에 드라이브가 준 항목 중 이번 번들에서 빠진 것은 정리한다(내가 만든 메모는 그대로)
+  const keep = new Set(incoming.map(i => i.id));
+  for (const id of r.prevIds) {
+    if (keep.has(id)) continue;
+    await store.remove(id); map.delete(id);
+  }
+  items = [...map.values()];
+  closePanel(); build(); renderAll();
+  return added;
+}
+
+async function connectDrive() {
+  const wasConnected = drive.connected;
+  driveUI.state = 'busy'; driveUI.error = ''; driveUI.note = 'Google 로그인 창에서 계정을 선택하세요'; renderDrive();
+  try {
+    await drive.connect();
+  } catch (e) {
+    if (e && e.code === 'cancelled') {
+      driveUI.state = wasConnected ? 'err' : 'off';
+      driveUI.error = '로그인을 취소했습니다.';
+      renderDrive();
+      return;
+    }
+    handleDriveError(e, { manual: true });
+    return;
+  }
+  await syncDrive({ manual: true });
+}
+
+function handleDriveError(e, { silent = false, manual = false } = {}) {
+  const code = e && (e.code || (e.status === 401 ? 'unauthorized' : ''));
+  if (code === 'not_connected') driveUI.state = 'off';
+  else if (code === 'cancelled') driveUI.state = drive.connected ? 'err' : 'off';
+  else driveUI.state = 'err';
+  driveUI.error = (e && e.message) || '연결을 확인하지 못했습니다';
+  if (code === 'file_missing') driveUI.error = `드라이브에 ${'second_brain_bundle.json'} 파일이 없습니다.`;
+  if (code === 'needs_reconnect' || code === 'gis_missing' || code === 'timeout' || code === 'unauthorized') {
+    driveUI.error = 'Google 연결이 만료됐습니다. 다시 연결해 주세요.';
+  }
+  renderDrive();
+  if (manual) toast(driveUI.error);
+}
+
+function disconnectDrive() {
+  if (!confirm('Google Drive 연결을 끊을까요? 이 브라우저에 저장된 메모는 그대로 남습니다.')) return;
+  drive.disconnect();
+  driveUI.state = 'off'; driveUI.error = ''; driveUI.note = '';
+  renderDrive();
+  toast('Drive 연결을 끊었습니다');
+}
+
+const onDriveClick = () => {
+  if (!drive.connected || driveUI.state === 'err') return connectDrive();
+  return syncDrive({ manual: true });
+};
+
+function relTime(ts) {
+  if (!ts) return '아직';
+  const diff = Date.now() - Number(ts);
+  if (diff < 60e3) return '방금';
+  if (diff < 3600e3) return `${Math.floor(diff / 60e3)}분 전`;
+  if (diff < 86400e3) return `${Math.floor(diff / 3600e3)}시간 전`;
+  return `${Math.floor(diff / 86400e3)}일 전`;
+}
+function fmtStamp(s) {
+  const t = String(s || '');
+  const m = t.match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})/);
+  if (m) return `${m[1].slice(2)}.${m[2]}.${m[3]} ${m[4]}:${m[5]}`;
+  const d = t.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  return d ? `${d[1].slice(2)}.${d[2]}.${d[3]}` : '시각 미상';
 }
 
 /* ───────────── 필터 ───────────── */
@@ -298,6 +452,16 @@ function wire() {
   $$('.tab').forEach(t => t.onclick = () => go(t.dataset.view));
   $('#btnImport').onclick = () => openModal('import');
   $('#btnImport2').onclick = () => openModal('import');
+  el.driveBtn.onclick = onDriveClick;
+  el.driveSync.onclick = onDriveClick;
+  el.driveOff.onclick = disconnectDrive;
+  // 다른 탭/앱에 다녀오면 5분 이상 지난 경우에만 조용히 다시 확인
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible') return;
+    if (!drive.connected || driveSyncing) return;
+    if (Date.now() - drive.lastSyncAt < AUTO_SYNC_MS) return;
+    syncDrive({ silent: true });
+  });
   $('#btnMemo').onclick = () => openModal('memo');
   $('#panelClose').onclick = closePanel;
   el.panelScrim.onclick = closePanel;
@@ -399,6 +563,7 @@ function go(view) {
     t.setAttribute('aria-selected', on ? 'true' : 'false');
   });
   $$('.view').forEach(v => v.classList.toggle('on', v.id === 'view-' + view));
+  if (view === 'explore') renderDrive();
   if (view === 'graph') setTimeout(() => { graph?.reheat(0.1); }, 60);
 }
 

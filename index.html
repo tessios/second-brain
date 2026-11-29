@@ -7,6 +7,7 @@
 <meta name="description" content="내 녹음·메모·회의록을 한 장의 지도로. 데이터는 브라우저 안에만 저장됩니다.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='12' fill='%230b0d10'/%3E%3Ccircle cx='16' cy='16' r='4' fill='%23fff'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="styles.css">
+<script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body>
 
@@ -25,6 +26,9 @@
 
   <div class="top-actions">
     <button id="dataChip" class="chip-mode" title="데이터 상태">샘플</button>
+    <button id="btnDrive" class="drive-btn" data-state="off" title="Google Drive 자동 동기화">
+      <i aria-hidden="true"></i><span id="driveLabel">Drive 연결</span>
+    </button>
     <button id="btnImport" class="btn">가져오기</button>
     <button id="btnMemo" class="btn solid">+ 메모</button>
   </div>
@@ -91,6 +95,19 @@
           <button class="btn danger" id="btnReset">모두 지우기</button>
         </div>
         <p class="muted small" id="storeInfo"></p>
+
+        <div class="drive-block">
+          <div class="drive-block-head">
+            <span class="drive-block-dot" id="driveDot" data-state="off"></span>
+            <h4>Google Drive 자동 동기화</h4>
+          </div>
+          <p class="muted small" id="driveInfo">드라이브의 <b>second_brain_bundle.json</b>을 열 때마다 확인해, 새 판이면 바로 반영합니다.</p>
+          <p class="muted small drive-err" id="driveErr" hidden></p>
+          <div class="data-actions">
+            <button class="btn" id="btnDriveSync">Drive 연결</button>
+            <button class="btn" id="btnDriveOff" hidden>연결 해제</button>
+          </div>
+        </div>
       </div>
     </div>
     <div class="page-head sub">

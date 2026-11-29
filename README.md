@@ -60,6 +60,8 @@ js/graph.js         Canvas 2D force-directed 그래프 (의존성 0)
 js/data.js          소스 정의, Keep/텍스트 파서, 키워드·주제 규칙
 js/store.js         IndexedDB 저장소 (localStorage 폴백)
 data/sample.json    익명 샘플 30건
+icons/              홈 화면 아이콘 (apple-touch-icon 180 · 192 · 512 · favicon 32 · icon.svg 원본)
+manifest.json       PWA 매니페스트 (standalone)
 test/               로컬 렌더·상호작용 점검 스크립트 (Playwright)
 ```
 

@@ -10,22 +10,22 @@
   <rect width="512" height="512" fill="#0B0D10"/>
   <circle cx="256" cy="256" r="300" fill="url(#glow)"/>
   <g stroke="#ffffff" stroke-linecap="round" fill="none">
-    <line x1="256" y1="88" x2="398.8" y2="165.7" stroke-width="2.4" stroke-opacity="0.2"/>
-    <line x1="398.8" y1="165.7" x2="386.2" y2="340" stroke-width="2.4" stroke-opacity="0.2"/>
-    <line x1="386.2" y1="340" x2="251.8" y2="426.1" stroke-width="2.4" stroke-opacity="0.18"/>
-    <line x1="251.8" y1="426.1" x2="121.6" y2="344.2" stroke-width="2.4" stroke-opacity="0.18"/>
-    <line x1="121.6" y1="344.2" x2="109" y2="174.1" stroke-width="2.4" stroke-opacity="0.2"/>
-    <line x1="109" y1="174.1" x2="256" y2="88" stroke-width="2.4" stroke-opacity="0.2"/>
-    <line x1="256" y1="256" x2="256" y2="88" stroke-width="3.8" stroke-opacity="0.42"/>
-    <line x1="256" y1="256" x2="398.8" y2="165.7" stroke-width="3.8" stroke-opacity="0.42"/>
-    <line x1="256" y1="256" x2="386.2" y2="340" stroke-width="3.8" stroke-opacity="0.42"/>
-    <line x1="256" y1="256" x2="251.8" y2="426.1" stroke-width="3.8" stroke-opacity="0.42"/>
-    <line x1="256" y1="256" x2="121.6" y2="344.2" stroke-width="3.8" stroke-opacity="0.42"/>
-    <line x1="256" y1="256" x2="109" y2="174.1" stroke-width="3.8" stroke-opacity="0.42"/>
-    <line x1="398.8" y1="165.7" x2="466" y2="258.1" stroke-width="2" stroke-opacity="0.17"/>
-    <line x1="386.2" y1="340" x2="325.3" y2="447.1" stroke-width="2" stroke-opacity="0.16"/>
-    <line x1="121.6" y1="344.2" x2="52.3" y2="253.9" stroke-width="2" stroke-opacity="0.16"/>
-    <line x1="251.8" y1="426.1" x2="167.8" y2="457.6" stroke-width="2" stroke-opacity="0.15"/>
+    <line x1="256" y1="88" x2="398.8" y2="165.7" stroke-width="2.6" stroke-opacity="0.21"/>
+    <line x1="398.8" y1="165.7" x2="386.2" y2="340" stroke-width="2.6" stroke-opacity="0.21"/>
+    <line x1="386.2" y1="340" x2="251.8" y2="426.1" stroke-width="2.6" stroke-opacity="0.19"/>
+    <line x1="251.8" y1="426.1" x2="121.6" y2="344.2" stroke-width="2.6" stroke-opacity="0.19"/>
+    <line x1="121.6" y1="344.2" x2="109" y2="174.1" stroke-width="2.6" stroke-opacity="0.21"/>
+    <line x1="109" y1="174.1" x2="256" y2="88" stroke-width="2.6" stroke-opacity="0.21"/>
+    <line x1="256" y1="256" x2="256" y2="88" stroke-width="4.0" stroke-opacity="0.44"/>
+    <line x1="256" y1="256" x2="398.8" y2="165.7" stroke-width="4.0" stroke-opacity="0.44"/>
+    <line x1="256" y1="256" x2="386.2" y2="340" stroke-width="4.0" stroke-opacity="0.44"/>
+    <line x1="256" y1="256" x2="251.8" y2="426.1" stroke-width="4.0" stroke-opacity="0.44"/>
+    <line x1="256" y1="256" x2="121.6" y2="344.2" stroke-width="4.0" stroke-opacity="0.44"/>
+    <line x1="256" y1="256" x2="109" y2="174.1" stroke-width="4.0" stroke-opacity="0.44"/>
+    <line x1="398.8" y1="165.7" x2="466" y2="258.1" stroke-width="2.2" stroke-opacity="0.17"/>
+    <line x1="386.2" y1="340" x2="325.3" y2="447.1" stroke-width="2.2" stroke-opacity="0.16"/>
+    <line x1="121.6" y1="344.2" x2="52.3" y2="253.9" stroke-width="2.2" stroke-opacity="0.16"/>
+    <line x1="251.8" y1="426.1" x2="167.8" y2="457.6" stroke-width="2.2" stroke-opacity="0.15"/>
   </g>
   <circle cx="466" cy="258.1" r="5.25" fill="#ffffff" fill-opacity="0.50"/>
   <circle cx="325.3" cy="447.1" r="4.41" fill="#ffffff" fill-opacity="0.50"/>

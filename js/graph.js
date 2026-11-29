@@ -502,10 +502,10 @@ export function createGraph(canvas, graph, opt = {}) {
   function loop() { tick(); draw(); raf = alpha > 0.004 ? requestAnimationFrame(loop) : 0; }
   function settle(n = 240) { alpha = Math.min(alpha, 0.55); for (let i = 0; i < n; i++) tick(); alpha = 0.26; }
   function reheat(a = 0.35) { alpha = Math.max(alpha, a); if (!raf && !document.hidden) raf = requestAnimationFrame(loop); }
+  /* 상태가 바뀌면 바로 그린다. (rAF 대기에 걸리면 확대·선택이 화면에 안 나타나던 문제) */
   function redraw() {
-    if (raf || queued) return;
-    queued = true;
-    requestAnimationFrame(() => { queued = false; draw(); });
+    queued = false;
+    draw();
   }
 
   const pt = e => { const r = canvas.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };

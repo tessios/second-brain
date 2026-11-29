@@ -35,8 +35,10 @@ async def main():
         v = await pg.evaluate("window.__sb.graph.view")
         hub = await pg.evaluate("() => { const g = window.__sb.graph; const n = g.node('t:용접'); return n ? {x:n.x,y:n.y} : null; }")
         if hub:
+            print("view before click:", v)
             await pg.mouse.click(box["x"] + hub["x"] * v["k"] + v["x"], box["y"] + hub["y"] * v["k"] + v["y"])
             await pg.wait_for_timeout(1200)
+            print("view after click:", await pg.evaluate("window.__sb.graph.view"))
             print("hub panel:", (await pg.inner_text("#panelBody")).replace("\n", " / ")[:110])
             await pg.screenshot(path=f"{OUT}/v2-real-hub.png")
         await pg.evaluate("window.__sb.graph.clear()")

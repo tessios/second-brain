@@ -28,6 +28,7 @@ async def main():
         print("metrics:", (await pg.inner_text("#metrics")).replace("\n", " "))
         print("legend:", (await pg.inner_text("#legend")).replace("\n", " | ")[:260])
         print("chips:", (await pg.inner_text("#chips")).replace("\n", " | "))
+        await pg.evaluate("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
         await pg.screenshot(path=f"{OUT}/v2-real-desktop.png")
 
         # 성단 탭 → 확대 + 주변 라벨
@@ -35,10 +36,10 @@ async def main():
         v = await pg.evaluate("window.__sb.graph.view")
         hub = await pg.evaluate("() => { const g = window.__sb.graph; const n = g.node('t:용접'); return n ? {x:n.x,y:n.y} : null; }")
         if hub:
-            print("view before click:", v)
             await pg.mouse.click(box["x"] + hub["x"] * v["k"] + v["x"], box["y"] + hub["y"] * v["k"] + v["y"])
             await pg.wait_for_timeout(1200)
-            print("view after click:", await pg.evaluate("window.__sb.graph.view"))
+            await pg.evaluate("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
+            await pg.wait_for_timeout(200)
             print("hub panel:", (await pg.inner_text("#panelBody")).replace("\n", " / ")[:110])
             await pg.screenshot(path=f"{OUT}/v2-real-hub.png")
         await pg.evaluate("window.__sb.graph.clear()")
@@ -52,9 +53,11 @@ async def main():
         await m.wait_for_timeout(4000)
         print("mobile metrics:", (await m.inner_text("#metrics")).replace("\n", " "))
         print("mobile overflow:", await m.evaluate("({sw:document.documentElement.scrollWidth, cw:document.documentElement.clientWidth})"))
+        await m.evaluate("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
         await m.screenshot(path=f"{OUT}/v2-real-mobile.png")
         await m.evaluate("window.__sb.graph.zoomBy(2.4)")
         await m.wait_for_timeout(900)
+        await m.evaluate("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
         await m.screenshot(path=f"{OUT}/v2-real-mobile-zoom.png")
         await b.close()
     print("errors:", errs[:6])

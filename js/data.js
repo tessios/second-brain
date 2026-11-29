@@ -85,7 +85,9 @@ export function normalizeItem(raw, fallbackSource = 'memo') {
   const text = [raw.title, raw.summary, raw.body, (raw.bullets || []).join(' ')].filter(Boolean).join(' ');
   const keywords = (Array.isArray(raw.keywords) && raw.keywords.length
     ? raw.keywords.map(k => String(k).replace(/^#/, ''))
-    : extractKeywords(text)).filter(k => k && !NOISE_KW.has(k)).slice(0, 8);
+    : extractKeywords(text))
+    .filter(k => k && !NOISE_KW.has(k) && !/^[\d\-()\s]{5,}$/.test(k))
+    .slice(0, 8);
   const topics = topicsOf(keywords, (raw.title || '') + ' ' + (raw.summary || ''));
   const date = (raw.date || raw.created || raw.started_at || '').slice(0, 10);
   return {

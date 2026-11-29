@@ -12,6 +12,7 @@ let graph = null;
 let filterSource = 'all';
 let query = '';
 let panelNode = null;
+let focusLock = false;
 
 const el = {
   canvas: $('#graph'), legend: $('#legend'), metrics: $('#metrics'), chips: $('#chips'),
@@ -58,6 +59,11 @@ function build() {
     panelNode = node;
     if (node) openPanel(node);
     else if (!el.panel.hidden) closePanel(true);
+    // 성단을 누르면 그 성단으로 살짝 들어가며 세부 라벨을 보여 준다
+    if (node && node.hub && !focusLock) {
+      focusLock = true;
+      setTimeout(() => { if (graph) graph.focusCluster(node.cluster, 1.05); focusLock = false; }, 40);
+    }
   });
   graph.on('moved', debounce(saveLayout, 500));
   graph.settle(items.length > 220 ? 160 : 280);

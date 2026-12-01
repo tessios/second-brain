@@ -44,7 +44,7 @@ async def main():
         if "www.googleapis.com" in u:
             if "/about" in u:
                 return await r.fulfill(status=200, content_type="application/json",
-                                       body=json.dumps({"user": {"emailAddress": "korea.yoonchan.kim@gmail.com", "displayName": "David"}}))
+                                       body=json.dumps({"user": {"emailAddress": "user@example.com", "displayName": "Tester"}}))
             if "/files/mock-file-1" in u:
                 return await r.fulfill(status=200, content_type="application/json", body=json.dumps(BUNDLE, ensure_ascii=False))
             if "/files?" in u:

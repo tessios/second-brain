@@ -1,5 +1,5 @@
 /* graph.js — 별자리형 지식 그래프 (Canvas 2D, 의존성 없음)
-   기획·코어 구조: 클로드 '김윤찬프로 사용 프로젝트' 설계안을 기반으로 확장.
+   기획·코어 구조: 클로드 설계안을 기반으로 확장.
    공개 API: buildGraph(items, opts) / createGraph(canvas, graph, opts)
 
    설계 요점

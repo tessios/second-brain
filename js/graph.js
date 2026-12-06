@@ -365,6 +365,7 @@ export function createGraph(canvas, graph, opt = {}) {
   function drawStars(t) {
     const cx = view.x, cy = view.y;
     const ks = Math.max(W, H) * 0.62;
+    ctx.fillStyle = '#e2eaff';
     for (const s of stars) {
       const [x, y, z] = s.u;
       const x1 = x * cosY + z * sinY;
@@ -374,10 +375,9 @@ export function createGraph(canvas, graph, opt = {}) {
       if (sx < -4 || sx > W + 4 || sy < -4 || sy > H + 4) continue;
       const tw = 0.72 + 0.28 * Math.sin(s.tw + t * 0.0007);
       ctx.globalAlpha = s.a * tw;
-      ctx.beginPath();
-      ctx.arc(sx, sy, s.r, 0, TAU);
-      ctx.fillStyle = '#e2eaff';
-      ctx.fill();
+      const rr = s.r;
+      if (rr < 1.25) ctx.fillRect(sx - rr, sy - rr, rr * 2, rr * 2);
+      else { ctx.beginPath(); ctx.arc(sx, sy, rr, 0, TAU); ctx.fill(); }
     }
     ctx.globalAlpha = 1;
   }
@@ -765,6 +765,7 @@ export function createGraph(canvas, graph, opt = {}) {
     };
   });
   function drawDust(front) {
+    ctx.fillStyle = '#cfd9ff';
     for (const d of dust) {
       const x = d.p[0], y = d.p[1], z = d.p[2];
       const x1 = x * cosY + z * sinY;
@@ -777,8 +778,9 @@ export function createGraph(canvas, graph, opt = {}) {
       if (sx < -4 || sx > W + 4 || sy < -4 || sy > H + 4) continue;
       const depth = (z2 / R + 1) / 2;
       ctx.globalAlpha = d.a * (0.25 + 0.75 * depth) * (front ? 1 : 0.6);
-      ctx.beginPath(); ctx.arc(sx, sy, d.r * (0.7 + 0.5 * s), 0, TAU);
-      ctx.fillStyle = '#cfd9ff'; ctx.fill();
+      const rr = d.r * (0.7 + 0.5 * s);
+      if (rr < 1.3) ctx.fillRect(sx - rr, sy - rr, rr * 2, rr * 2);
+      else { ctx.beginPath(); ctx.arc(sx, sy, rr, 0, TAU); ctx.fill(); }
     }
     ctx.globalAlpha = 1;
   }

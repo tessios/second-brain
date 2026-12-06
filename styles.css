@@ -249,6 +249,7 @@ main { padding-top: calc(var(--topbar) + var(--safe-t)); height: 100dvh; }
   transition: color .15s, border-color .15s, background .15s;
 }
 .zoomctl button:hover { color: #fff; border-color: rgba(255,255,255,.24); background: rgba(24,27,38,.8); }
+.zoomctl button.on { color: var(--accent); border-color: rgba(233,162,59,.45); background: rgba(233,162,59,.12); }
 .zoomctl svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
 
 .hint {

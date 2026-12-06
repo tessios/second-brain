@@ -14,7 +14,7 @@
 <meta name="color-scheme" content="dark">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Second Brain">
-<link rel="stylesheet" href="styles.css?v=5">
+<link rel="stylesheet" href="styles.css?v=6">
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body>
@@ -77,6 +77,9 @@
       <div class="ov chips" id="chips" role="group" aria-label="소스 필터"></div>
 
       <div class="ov zoomctl">
+        <button id="zSpin" class="on" aria-label="자동 회전" aria-pressed="true" title="자동 회전">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="12" rx="8.4" ry="3.6" transform="rotate(-26 12 12)"></ellipse><circle cx="12" cy="12" r="1.7" fill="currentColor" stroke="none"></circle></svg>
+        </button>
         <button id="zIn" aria-label="확대">+</button>
         <button id="zOut" aria-label="축소">−</button>
         <button id="zFit" aria-label="처음 보기" title="처음 보기">
@@ -84,7 +87,7 @@
         </button>
       </div>
 
-      <div class="hint" id="hint">성단을 누르면 그 주제로 들어갑니다 · 끌어서 옮기기 · 두 손가락으로 확대</div>
+      <div class="hint" id="hint">성단을 누르면 그 주제로 들어갑니다 · 끌어서 돌리기 · 두 손가락으로 확대</div>
     </div>
 
     <div class="strip" id="strip" aria-label="최근 메모"></div>
@@ -189,6 +192,6 @@
 
 <div id="toast" class="toast" hidden></div>
 
-<script type="module" src="js/app.js?v=5"></script>
+<script type="module" src="js/app.js?v=6"></script>
 </body>
 </html>

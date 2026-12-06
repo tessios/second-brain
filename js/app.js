@@ -1,7 +1,7 @@
-import { buildGraph, createGraph } from './graph.js?v=5';
-import { SOURCES, srcLabel, srcColor, normalizeItem, parseFile, parseText, parseBundle, extractKeywords, stats, sourceCounts, topicCounts, topicColor, pruneKeywords, FALLBACK_TOPIC } from './data.js?v=5';
-import { store } from './store.js?v=5';
-import { drive } from './drive-sync.js?v=5';
+import { buildGraph, createGraph } from './graph.js?v=6';
+import { SOURCES, srcLabel, srcColor, normalizeItem, parseFile, parseText, parseBundle, extractKeywords, stats, sourceCounts, topicCounts, topicColor, pruneKeywords, FALLBACK_TOPIC } from './data.js?v=6';
+import { store } from './store.js?v=6';
+import { drive } from './drive-sync.js?v=6';
 
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -75,7 +75,7 @@ function build() {
   window.__sb = { graph, get items() { return items; }, get mode() { return mode; } };
 }
 
-const LAYOUT_V = 3;
+const LAYOUT_V = 4;
 const saveLayout = () => { if (graph) store.setMeta('layout', { v: LAYOUT_V, pos: graph.positions() }); };
 
 /* ───────────── 렌더 ───────────── */
@@ -116,7 +116,7 @@ function renderLegend() {
     </div>
     <div class="legend-stats" id="legendStats"></div>`;
   el.legend.querySelectorAll('[data-src]').forEach(b => b.onclick = () => setSource(b.dataset.src));
-  el.legend.querySelectorAll('[data-topic]').forEach(b => b.onclick = () => showHub(b.dataset.topic));
+  el.legend.querySelectorAll('[data-topic]').forEach(b => b.onclick = () => { el.legend.hidden = true; showHub(b.dataset.topic); });
   renderMetrics();
 }
 
@@ -532,8 +532,8 @@ function wire() {
     syncDrive({ silent: true });
   });
   $('#btnMemo').onclick = () => openModal('memo');
-  $('#panelClose').onclick = closePanel;
-  el.panelScrim.onclick = closePanel;
+  $('#panelClose').onclick = () => closePanel();
+  el.panelScrim.onclick = () => closePanel();
   $('#modalClose').onclick = closeModal;
   el.modal.onclick = e => { if (e.target === el.modal) closeModal(); };
   $$('#modalTabs button').forEach(b => b.onclick = () => setModalPane(b.dataset.m));
@@ -610,6 +610,15 @@ function wire() {
   $('#zIn').onclick = () => graph?.zoomBy(1.25);
   $('#zOut').onclick = () => graph?.zoomBy(0.8);
   $('#zFit').onclick = () => graph?.fit();
+
+  // 자동 회전 켜기/끄기
+  const spinBtn = $('#zSpin');
+  if (spinBtn) spinBtn.onclick = () => {
+    const v = !graph?.auto;
+    graph?.setAuto(v);
+    spinBtn.classList.toggle('on', v);
+    spinBtn.setAttribute('aria-pressed', String(v));
+  };
 
   window.addEventListener('keydown', e => {
     if (e.key === 'Escape') {

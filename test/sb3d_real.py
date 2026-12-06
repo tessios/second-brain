@@ -66,10 +66,10 @@ async def main():
         await d.wait_for_timeout(2500)
         info = await d.evaluate("() => ({view: window.__sb.graph.view, hubs: window.__sb.graph.hubCount, links: window.__sb.graph.linkCount, items: window.__sb.items.length})")
         print("info:", json.dumps(info, ensure_ascii=False))
-        await d.screenshot(path=f"{OUT}/r-d1c.png")
+        await d.screenshot(path=f"{OUT}/k1.png")
         print("fps:", await fps(d))
         await d.wait_for_timeout(1800)
-        await d.screenshot(path=f"{OUT}/r-d2c.png")
+        await d.screenshot(path=f"{OUT}/k2.png")
         # 성단 클릭
         box = await d.evaluate("() => { const h = window.__sb.graph; return null; }")
         await b.close()

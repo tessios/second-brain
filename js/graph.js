@@ -254,10 +254,12 @@ export function createGraph(canvas, graph, opt = {}) {
   let yaw = -0.62, pitch = -0.30;
   // 처음 화면: 가장 큰 성단이 가운데 오도록 돌려 놓고 시작한다
   {
-    const h0 = hubs.slice().sort((a, b) => (b.weight || 0) - (a.weight || 0))[0];
+    const cands = hubs.slice().sort((a, b) => (b.weight || 0) - (a.weight || 0));
+    // 극 쪽에 붙은 성단보다, 적당한 위도에 있는 큰 성단을 정면에 두면 화면이 고르다
+    const h0 = cands.find(h => Math.abs(h.u[1]) <= 0.52) || cands[0];
     if (h0) {
       yaw = Math.atan2(-h0.u[0], h0.u[2]);
-      pitch = Math.max(-0.55, Math.min(0.04, Math.atan2(h0.u[1], Math.hypot(h0.u[0], h0.u[2]) || 1e-6)));
+      pitch = Math.max(-0.6, Math.min(0.35, Math.atan2(h0.u[1], Math.hypot(h0.u[0], h0.u[2]) || 1e-6)));
     }
   }
   let yawVel = 0, pitchVel = 0;

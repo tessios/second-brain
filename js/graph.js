@@ -801,7 +801,7 @@ export function createGraph(canvas, graph, opt = {}) {
     // 필터·검색이 없으면 원형 궤도 전체가 화면에 들어오게
     if (!match && vis.length === nodes.length) {
       const R = haloR * 1.015;
-      view.k = Math.max(0.2, Math.min(aw / (2 * R), ah / (2 * haloRY * 1.015)));
+      view.k = Math.max(0.12, Math.min(aw / (2 * R), ah / (2 * haloRY * 1.015)));
       view.x = ins.l + aw / 2;
       view.y = ins.t + ah / 2;
       redraw();
@@ -815,7 +815,7 @@ export function createGraph(canvas, graph, opt = {}) {
     x0 -= ex; x1 += ex; y0 -= ey; y1 += ey;
     const w = Math.max(80, x1 - x0), h = Math.max(80, y1 - y0);
     const k = Math.min((aw - pad * 2) / w, (ah - pad * 2) / h, 2.2);
-    view.k = Math.max(0.24, k);
+    view.k = Math.max(0.12, k);
     view.x = ins.l + aw / 2 - ((x0 + x1) / 2) * view.k;
     view.y = ins.t + ah / 2 - ((y0 + y1) / 2) * view.k;
     redraw();

@@ -482,12 +482,13 @@ export function createGraph(canvas, graph, opt = {}) {
       } else plain.push(l);
     }
     const dimmed = !!hi;
+    const fewNotes = items.length < 90;
     for (const [c, arr] of byColor) {
       ctx.beginPath();
       for (const l of arr) { ctx.moveTo(l.s.x, l.s.y); ctx.lineTo(l.t.x, l.t.y); }
       ctx.strokeStyle = c;
-      ctx.globalAlpha = dimmed ? 0.05 : 0.13;
-      ctx.lineWidth = 0.5 / Math.max(0.75, k);
+      ctx.globalAlpha = dimmed ? 0.05 : fewNotes ? 0.3 : 0.13;
+      ctx.lineWidth = (fewNotes ? 0.85 : 0.5) / Math.max(0.75, k);
       ctx.stroke();
     }
     if (plain.length) {
@@ -526,7 +527,7 @@ export function createGraph(canvas, graph, opt = {}) {
         continue;
       }
       const near = hi && litSet.has(n.id);
-      const sz = Math.max(n.r * 12, (isFocus ? 42 : (items.length < 90 ? 42 : 30)) / k) * (isFocus ? 1.3 : 1);
+      const sz = Math.max(n.r * 12, (isFocus ? 42 : (items.length < 90 ? 52 : 30)) / k) * (isFocus ? 1.3 : 1);
       const sp = sprite(c);
       ctx.globalAlpha = (isFocus ? 1 : near ? 0.95 : dimmed ? 0.4 : 0.62) * (n.tw || 0.85);
       ctx.drawImage(sp, n.x - sz / 2, n.y - sz / 2, sz, sz);

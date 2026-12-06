@@ -549,8 +549,8 @@ export function createGraph(canvas, graph, opt = {}) {
     const wide = W >= 720;
     const cap = labelMode === 'pick'
       ? (wide ? 99 : (k < 0.62 ? 13 : 99))
-      : k < 0.6 ? (wide ? 13 : 9)
-        : k < 0.95 ? (wide ? 17 : 12)
+      : k < 0.6 ? (wide ? 17 : 10)
+        : k < 0.95 ? (wide ? 21 : 13)
           : k < 1.5 ? (wide ? 21 : 16) : 99;
     const hudTop = wide ? 50 : 46;
     const inStage = (x, y, w, h) => x > 8 && x + w < W - 8 && y > hudTop && y + h < H - 46;

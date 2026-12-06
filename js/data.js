@@ -1,6 +1,6 @@
 /* data.js — 소스 정의, 가져오기 파서, 주제·키워드 정리 */
 
-import { tagItem, topicsOf, extractKeywords as extractKw, topicColor, FALLBACK_TOPIC } from './topics.js';
+import { tagItem, topicsOf, extractKeywords as extractKw, topicColor, FALLBACK_TOPIC } from './topics.js?v=5';
 
 export { extractKw as extractKeywords };
 export { topicColor, topicsOf, FALLBACK_TOPIC };

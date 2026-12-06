@@ -4,17 +4,17 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Second Brain</title>
-<meta name="description" content="내 녹음·메모·회의록을 한 장의 지도로. 데이터는 브라우저 안에만 저장됩니다.">
-<meta name="theme-color" content="#ffffff">
+<meta name="description" content="내 녹음·메모·회의록을 한 장의 별자리 지도로. 데이터는 브라우저 안에만 저장됩니다.">
+<meta name="theme-color" content="#05060a">
 <link rel="apple-touch-icon" sizes="180x180" href="icons/apple-touch-icon.png?v=2">
 <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon.png?v=2">
-<link rel="manifest" href="manifest.json?v=2">
+<link rel="manifest" href="manifest.json?v=3">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="color-scheme" content="light">
-<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="color-scheme" content="dark">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Second Brain">
-<link rel="stylesheet" href="styles.css?v=3">
+<link rel="stylesheet" href="styles.css?v=5">
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body>
@@ -23,7 +23,6 @@
   <div class="brand">
     <span class="brand-mark" aria-hidden="true"></span>
     <span class="brand-name">SECOND BRAIN</span>
-    <span class="brand-sub">세컨드 브레인</span>
   </div>
 
   <nav class="tabs" role="tablist" aria-label="보기 전환">
@@ -37,7 +36,9 @@
     <button id="btnDrive" class="drive-btn" data-state="off" title="Google Drive 자동 동기화">
       <i aria-hidden="true"></i><span id="driveLabel">Drive 연결</span>
     </button>
-    <button id="btnImport" class="btn">가져오기</button>
+    <button id="btnImport" class="icon-btn" title="가져오기" aria-label="가져오기">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5M5 16v3h14v-3"/></svg>
+    </button>
     <button id="btnMemo" class="btn solid">+ 메모</button>
   </div>
 </header>
@@ -45,30 +46,45 @@
 <main>
   <!-- ── 그래프 ── -->
   <section id="view-graph" class="view on" aria-label="지식 그래프">
-    <div class="stage">
+    <div class="stage" id="stage">
       <canvas id="graph"></canvas>
 
-      <div class="ov legend" id="legend" aria-label="소스 범례"></div>
+      <div class="hud hud-left">
+        <div class="seg" id="graphMode" role="group" aria-label="그래프 보기 방식">
+          <button class="on" data-mode="browse" aria-pressed="true">살펴보기</button>
+          <button data-mode="pick" aria-pressed="false">골라 보기</button>
+        </div>
+      </div>
 
-      <div class="ov metrics" id="metrics"></div>
+      <div class="hud hud-right">
+        <span class="total" id="totalCount">전체 0개</span>
+        <button id="btnSearch" class="round" aria-label="검색" title="검색">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.6-3.6"></path></svg>
+        </button>
+        <button id="btnLegend" class="round" aria-label="범례" title="소스·성단 범례">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"></circle><path d="M12 11v5.5"></path><circle cx="12" cy="7.8" r="0.9" fill="currentColor" stroke="none"></circle></svg>
+        </button>
+      </div>
 
-      <div class="ov searchbox">
+      <div class="ov searchbox" id="searchbox">
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.6-3.6"></path></svg>
         <input id="q" type="search" placeholder="메모·키워드 검색" autocomplete="off" aria-label="검색">
         <button id="qClear" class="q-clear" hidden aria-label="검색 지우기">✕</button>
       </div>
+
+      <div class="ov legend" id="legend" hidden aria-label="소스·성단 범례"></div>
 
       <div class="ov chips" id="chips" role="group" aria-label="소스 필터"></div>
 
       <div class="ov zoomctl">
         <button id="zIn" aria-label="확대">+</button>
         <button id="zOut" aria-label="축소">−</button>
-        <button id="zFit" aria-label="전체 보기">
+        <button id="zFit" aria-label="처음 보기" title="처음 보기">
           <svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
         </button>
       </div>
 
-      <div class="hint" id="hint">점을 누르면 요약과 연결이 열립니다 · 끌어서 옮기기 · 휠로 확대</div>
+      <div class="hint" id="hint">성단을 누르면 그 주제로 들어갑니다 · 끌어서 옮기기 · 두 손가락으로 확대</div>
     </div>
 
     <div class="strip" id="strip" aria-label="최근 메모"></div>
@@ -87,11 +103,11 @@
   <section id="view-explore" class="view" aria-label="탐색">
     <div class="page-head">
       <h2>탐색</h2>
-      <p class="muted">키워드 허브와 전체 메모를 훑어봅니다.</p>
+      <p class="muted">성단과 키워드, 그리고 모든 메모.</p>
     </div>
     <div class="explore-grid">
       <div class="card topics-card">
-        <div class="card-head"><h3>주제</h3><span class="muted" id="topicCount"></span></div>
+        <div class="card-head"><h3>성단</h3><span class="muted" id="topicCount"></span></div>
         <div id="topicCloud" class="topic-cloud"></div>
       </div>
       <div class="card data-card">
@@ -140,7 +156,7 @@
       <button id="modalClose" class="panel-close" aria-label="닫기">✕</button>
     </div>
 
-    <div class="seg" id="modalTabs">
+    <div class="seg modal-seg" id="modalTabs">
       <button class="on" data-m="import">가져오기</button>
       <button data-m="memo">빠른 메모</button>
     </div>
@@ -173,6 +189,6 @@
 
 <div id="toast" class="toast" hidden></div>
 
-<script type="module" src="js/app.js"></script>
+<script type="module" src="js/app.js?v=5"></script>
 </body>
 </html>

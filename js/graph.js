@@ -1,12 +1,11 @@
-/* graph.js — 별자리형 지식 그래프 (Canvas 2D, 의존성 없음)
-   기획·코어 구조: 클로드 설계안을 기반으로 확장.
+/* graph.js — 은하수형 지식 지도 (Canvas 2D, 의존성 없음)
    공개 API: buildGraph(items, opts) / createGraph(canvas, graph, opts)
 
    설계 요점
-   - 큰 알약 라벨은 "주제 성단"만 쓴다(키워드 라벨 없음).
-   - 주제마다 공간 앵커를 잡고 그 주위로 메모를 퍼뜨려 성단을 만든다.
-   - 연결선은 성단 색을 은은하게 따라가고, 선택하면 그 이웃만 선명해진다.
-   - 라벨은 줌 레벨별 LOD: 전체 보기에서는 대표 허브 6~10개만, 확대하면 세부까지. */
+   - 딥 코스모스 배경 위에 성단(주제)을 원형 궤도 안에 모아 깐다.
+   - 성단마다 파스텔·네온 색의 성운 글로우와, 별처럼 빛나는 메모 점.
+   - 큰 라벨은 성단만: 반투명 캡슐 배지(컬러 도트 + 주제 + 건수). LOD로 개수를 조절.
+   - 연결선은 성단 색을 따라 아주 가늘게, 선택하면 그 이웃만 선명해진다. */
 
 const TAU = Math.PI * 2;
 const GOLDEN = 2.39996;
@@ -16,13 +15,17 @@ export function buildGraph(items, { maxHubs = 26, minShared = 2, topK = 2 } = {}
   const tcount = new Map();
   items.forEach(it => (it.topics || []).forEach(t => tcount.set(t, (tcount.get(t) || 0) + 1)));
 
-  // 메모가 적을 때는 한 건짜리 주제까지 성단으로 만들면 지도가 허전해진다
+  // 라벨의 건수는 "이 성단에 속한 메모 수"(대표 주제 기준) — 소스·탐색 화면의 숫자와 같게
+  const primary = new Map();
+  items.forEach(it => { const t = (it.topics || [])[0]; if (t) primary.set(t, (primary.get(t) || 0) + 1); });
+
   const minHubSize = items.length >= 100 ? 1 : 2;
   const hubLabels = [...tcount.entries()]
     .filter(([, c]) => c >= minHubSize)
     .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
     .slice(0, maxHubs)
-    .map(([label, count]) => ({ label, count }));
+    .map(([label, count]) => ({ label, count: Math.max(primary.get(label) || 0, 1) }))
+    .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
   const noTopic = items.filter(it => !(it.topics || []).length).length;
   if (noTopic) hubLabels.push({ label: '기타·기록', count: noTopic });
   const hubSet = new Set(hubLabels.map(h => h.label));
@@ -42,12 +45,11 @@ export function buildGraph(items, { maxHubs = 26, minShared = 2, topK = 2 } = {}
     nodes.push({ id, label: it.title || '제목 없음', hub: false, source: it.source, cluster, data: it, topics });
     scored.forEach((t, i) => {
       if (!topics.includes(t.label)) return;
-      if (i > 0 && t.score < top * 0.85) return;      // 아주 강하게 겹칠 때만 다리를 놓는다
+      if (i > 0 && t.score < top * 0.85) return;
       links.push({ source: id, target: hubId(t.label), kind: i === 0 ? 'topic' : 'bridge', w: i === 0 ? 1 : 0.45 });
     });
   });
 
-  // 메모끼리: 같은 성단 안에서, 희소한 키워드를 2개 이상 공유할 때만 (성단이 흩어지지 않게)
   const df = new Map();
   items.forEach(it => new Set(it.keywords || []).forEach(k => df.set(k, (df.get(k) || 0) + 1)));
   const N = Math.max(items.length, 1);
@@ -88,9 +90,6 @@ export function createGraph(canvas, graph, opt = {}) {
     font: 'system-ui, -apple-system, "Segoe UI", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif',
     mono: 'ui-monospace, SFMono-Regular, "SF Mono", Menlo, monospace',
     colorOf: n => n.color || '#8892a4',
-    bg: '#07080c',
-    charge: 900,
-    linkK: 0.028,
     anchorK: 0.075,
     decay: 0.62,
     ...opt
@@ -109,53 +108,51 @@ export function createGraph(canvas, graph, opt = {}) {
   const items = nodes.filter(n => !n.hub);
   const hubOf = new Map(hubs.map(h => [h.cluster, h]));
 
-  /* ── 성단 앵커 배치 — 넓게 깔아 두고 서로 밀어내 겹치지 않게 ── */
-  const n = hubs.length || 1;
-  const box0 = canvas.getBoundingClientRect();
-  const aspect = Math.min(2.0, Math.max(0.6, (box0.width || 900) / (box0.height || 600)));
-  const cols = Math.max(1, Math.round(Math.sqrt(n * aspect)));
-  const rows = Math.max(1, Math.ceil(n / cols));
-  const cw = 214 * Math.sqrt(aspect), ch = 214 / Math.sqrt(aspect);
-  const order = hubs.map((h, i) => i)
-    .sort((a, b) => (hubs[b].weight || 0) - (hubs[a].weight || 0));
-  const cells = [];
-  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) cells.push([c, r]);
-  // 큰 성단일수록 판 가운데 셀에 (가장자리는 작은 성단이 맡는다)
-  const ccx = (cols - 1) / 2, ccy = (rows - 1) / 2;
-  cells.sort((a, b) => ((a[0] - ccx) ** 2 + (a[1] - ccy) ** 2) - ((b[0] - ccx) ** 2 + (b[1] - ccy) ** 2));
-  // 기타·기록(분류 안 된 메모)은 가운데를 차지하지 않게 맨 바깥으로
-  order.sort((a, b) => (hubs[a].cluster === '기타·기록' ? 1 : 0) - (hubs[b].cluster === '기타·기록' ? 1 : 0));
-  order.forEach((hi, idx) => {
-    const cell = cells[idx % cells.length];
-    const h = hubs[hi];
-    const jx = (((hi * 37) % 13) / 13 - 0.5) * cw * 0.78;
-    const jy = (((hi * 53) % 11) / 11 - 0.5) * ch * 0.72;
-    h.ax = (cell[0] - (cols - 1) / 2) * cw + jx;
-    h.ay = (cell[1] - (rows - 1) / 2) * ch + jy;
-    h.lobe = 14 + 9.0 * Math.sqrt(h.weight || 1);
+  /* ── 성단 앵커: 중심에서 나선으로 퍼지는 원형 배치 ── */
+  const nH = hubs.length || 1;
+  const order = hubs.map((h, i) => i).sort((a, b) => {
+    const fa = hubs[a].cluster === '기타·기록' ? 1 : 0;
+    const fb = hubs[b].cluster === '기타·기록' ? 1 : 0;
+    if (fa !== fb) return fa - fb;
+    return (hubs[b].weight || 0) - (hubs[a].weight || 0);
   });
-  for (let pass = 0; pass < 160; pass++) {
+  const box0 = canvas.getBoundingClientRect();
+  const rawAspect = (box0.width || 900) / (box0.height || 700);
+  const aspect = Math.min(2.0, Math.max(0.65, rawAspect));
+  // 휴대폰처럼 세로로 긴 화면에서는 성단을 세로로 펼쳐 화면을 채운다
+  const stretchY = rawAspect < 0.9 ? Math.min(1.55, Math.max(1, (1 / rawAspect) * 0.84)) : 1;
+  // 메모가 적을 때는 성단 하나하나가 보이도록 크게, 대신 가운데로 모아
+  const sparse = items.length < 90 ? 2.2 : items.length < 180 ? 1.5 : 1;
+  const R0 = (items.length < 90 ? 92 : 142) * Math.sqrt(nH);
+  order.forEach((hi, idx) => {
+    const h = hubs[hi];
+    h.lobe = (18 + 7.3 * Math.sqrt(h.weight || 1)) * sparse;
+    const r = R0 * Math.sqrt((idx + 0.55) / nH);
+    const a = idx * GOLDEN + 0.7;
+    const ex = 1 + (aspect - 1) * 0.16 * Math.cos(a);
+    h.ax = Math.cos(a) * r * ex;
+    h.ay = Math.sin(a) * r * 0.94;
+  });
+  for (let pass = 0; pass < 180; pass++) {
     for (let i = 0; i < hubs.length; i++) {
       for (let j = i + 1; j < hubs.length; j++) {
         const a = hubs[i], b = hubs[j];
         let dx = b.ax - a.ax, dy = b.ay - a.ay;
         let d = Math.hypot(dx, dy) || 0.01;
-        const need = (a.lobe + b.lobe) * (pass < 50 ? 1.1 : 1.02);
+        const need = (a.lobe + b.lobe) * (pass < 60 ? 1.14 : 1.015);
         if (d >= need) continue;
-        const push = (need - d) * 0.5 * (pass < 50 ? 0.5 : 0.3);
+        const push = (need - d) * 0.5 * (pass < 60 ? 0.55 : 0.32);
         dx /= d; dy /= d;
         a.ax -= dx * push; a.ay -= dy * push;
         b.ax += dx * push; b.ay += dy * push;
       }
     }
   }
-  // 가운데 정렬
-  const mx = hubs.reduce((s, h) => s + h.ax, 0) / n, my = hubs.reduce((s, h) => s + h.ay, 0) / n;
+  const mx = hubs.reduce((s, h) => s + h.ax, 0) / nH, my = hubs.reduce((s, h) => s + h.ay, 0) / nH;
   hubs.forEach(h => { h.ax -= mx; h.ay -= my; });
-
   hubs.forEach(h => { h.x = h.ax; h.y = h.ay; h.vx = h.vy = 0; });
 
-  /* ── 메모 자리: 성단 안 나선 분포 (겹치지 않게 결정적으로) ── */
+  /* ── 메모 자리: 성단 안 나선 분포 ── */
   const perCluster = new Map();
   items.forEach(n => {
     if (!perCluster.has(n.cluster)) perCluster.set(n.cluster, []);
@@ -166,50 +163,66 @@ export function createGraph(canvas, graph, opt = {}) {
     const cx = hub ? hub.ax : 0, cy = hub ? hub.ay : 0;
     const lobe = hub ? hub.lobe : 20;
     const seed = (label.charCodeAt(0) % 97) * 0.13;
+    // 작은 성단 무더기 여러 개로 나눠 별무리처럼 보이게
+    const kc = Math.max(1, Math.min(6, Math.round(Math.sqrt(list.length) / 1.7)));
+    const clumps = [];
+    for (let c = 0; c < kc; c++) {
+      const a = c * GOLDEN * 1.3 + seed * 2.1;
+      const rr = kc === 1 ? 0 : lobe * 0.52 * Math.sqrt((c + 0.35) / kc);
+      const size = lobe * (0.34 + 0.2 * (((c * 7) % 5) / 4));
+      clumps.push({ x: cx + Math.cos(a) * rr, y: cy + Math.sin(a) * rr * 0.86, s: size });
+    }
     list.forEach((n, idx) => {
-      const q = (idx + 0.5) / list.length;
+      const c = clumps[idx % kc];
+      const local = Math.floor(idx / kc) + 0.5;
+      const per = Math.ceil(list.length / kc);
+      const q = Math.min(1, local / per);
       const j1 = ((idx * 73) % 17) / 17, j2 = ((idx * 41) % 13) / 13;
-      const r = lobe * Math.pow(q, 0.55) * (0.84 + 0.28 * j1);
-      const a = idx * GOLDEN + seed + (j2 - 0.5) * 0.5;
+      const r = c.s * Math.pow(q, 0.58) * (0.72 + 0.5 * j1);
+      const a = idx * GOLDEN + seed + (j2 - 0.5) * 0.7;
       n.lobe = lobe;
-      const rot = seed * 1.7, ex = 1 + 0.3 * Math.sin(seed * 5.1), ey = 0.82 + 0.24 * Math.cos(seed * 3.7);
+      const ex = 1 + 0.24 * Math.sin(seed * 5.1 + idx * 0.7), ey = 0.82 + 0.22 * Math.cos(seed * 3.7 + idx * 0.5);
       const lx = Math.cos(a) * r * ex, ly = Math.sin(a) * r * ey;
-      n.x = cx + lx * Math.cos(rot) - ly * Math.sin(rot);
-      n.y = cy + lx * Math.sin(rot) + ly * Math.cos(rot);
+      n.x = c.x + lx;
+      n.y = c.y + ly;
       n.vx = n.vy = 0;
-      // 두 번째 주제가 있으면 이웃 성단 쪽으로 살짝 끌어 당겨 다리처럼 잇는다
       const second = (n.topics || [])[1];
       const h2 = second && hubOf.get(second);
       if (h2 && h2 !== hub) {
-        n.x += (h2.ax - cx) * 0.1;
-        n.y += (h2.ay - cy) * 0.1;
+        n.x += (h2.ax - cx) * 0.07;
+        n.y += (h2.ay - cy) * 0.07;
       }
       n.tx = n.x; n.ty = n.y;
     });
   }
 
-  /* ── 판 크기 맞추기: 계산된 배치를 별자리 판 비율(가로로 넓게)에 맞춰 정규화 ── */
+  /* ── 판 크기 맞추기 (원형 성단의 반지름 1000) ── */
+  let haloR = 1000;
   {
-    const xs = nodes.map(v => v.x), ys = nodes.map(v => v.y);
-    const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
-    const TARGET_H = 1000, TARGET_W = Math.min(2400, Math.max(560, 1000 * aspect));
-    const kx = TARGET_W / Math.max(1, x1 - x0), ky = TARGET_H / Math.max(1, y1 - y0);
-    const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
-    const scale = (kx + ky) / 2;
+    let maxR = 1;
+    nodes.forEach(v => { maxR = Math.max(maxR, Math.hypot(v.x, v.y) + (v.lobe || 20) * 0.7); });
+    const scale = 1000 / maxR;
     nodes.forEach(v => {
-      v.x = (v.x - cx) * kx;
-      v.y = (v.y - cy) * ky;
+      v.x *= scale; v.y *= scale;
       if (v.hub) { v.ax = v.x; v.ay = v.y; }
       else { v.tx = v.x; v.ty = v.y; }
       v.lobe = (v.lobe || 20) * scale;
     });
+    haloR = 1000 * 1.06;
+    if (stretchY > 1) {
+      nodes.forEach(v => {
+        v.y *= stretchY;
+        if (v.hub) { v.ay = v.y; } else { v.ty = v.y; }
+      });
+    }
   }
+  const haloRY = haloR * stretchY;
 
-  /* 성단 안 메모끼리 이웃 연결 — 별자리처럼 얽힌 실을 만든다 */
+  /* 성단 안 메모끼리 이웃 연결 */
   for (const [label, list] of perCluster) {
     const hub = hubOf.get(label);
     const lobe = hub ? hub.lobe : 20;
-    const maxD = lobe * 0.72;
+    const maxD = lobe * 0.7;
     const seen = new Set();
     for (const a of list) {
       const near = list.filter(b => b !== a)
@@ -227,14 +240,18 @@ export function createGraph(canvas, graph, opt = {}) {
   }
 
   const degOf = n => nbr.get(n.id).size;
-  nodes.forEach(n => {
-    if (n.hub) { n.r = 3.2; return; }
-    n.r = 2.5 + Math.min(3.6, 0.95 * Math.sqrt(degOf(n)));
+  nodes.forEach((n, i) => {
+    if (n.hub) { n.r = 2.6; return; }
+    // 별마다 크기·밝기를 조금씩 다르게 (규칙적인 점 격자로 보이지 않게)
+    const h1 = ((i * 37) % 23) / 23, h2 = ((i * 61) % 19) / 19;
+    n.r = (1.5 + Math.min(2.2, 0.6 * Math.sqrt(degOf(n)))) * (0.72 + 0.62 * h1);
+    n.tw = 0.55 + 0.45 * h2;
   });
 
   const view = { k: 1, x: 0, y: 0 };
-  let alpha = 1, raf = 0, queued = false, W = 0, H = 0, dpr = 1;
+  let alpha = 1, raf = 0, W = 0, H = 0, dpr = 1;
   let selected = null, hovered = null, match = null;
+  let labelMode = 'browse';
   const on = {};
   const visible = n => !match || match.has(n.id);
   const litSet = new Set();
@@ -251,7 +268,7 @@ export function createGraph(canvas, graph, opt = {}) {
         if (b.hub) continue;
         let dx = b.x - a.x, dy = b.y - a.y;
         const d2 = dx * dx + dy * dy;
-        if (d2 > 32400 || d2 < 0.01) continue;   // 180px 안에서만 서로 밀어낸다
+        if (d2 > 32400 || d2 < 0.01) continue;
         const d = Math.sqrt(d2), f = 520 * alpha / d2 / d;
         dx *= f; dy *= f;
         a.vx -= dx; a.vy -= dy; b.vx += dx; b.vy += dy;
@@ -259,7 +276,7 @@ export function createGraph(canvas, graph, opt = {}) {
     }
     for (const l of L) {
       if (l.kind !== 'mesh') continue;
-      const rest = 24;
+      const rest = 20;
       const kk = 0.014;
       const dx = l.t.x - l.s.x, dy = l.t.y - l.s.y;
       const d = Math.hypot(dx, dy) || 1;
@@ -270,7 +287,6 @@ export function createGraph(canvas, graph, opt = {}) {
     for (const nd of nodes) {
       if (nd.hub) { nd.x = nd.ax; nd.y = nd.ay; nd.vx = nd.vy = 0; continue; }
       if (nd.fx != null) { nd.x = nd.fx; nd.y = nd.fy; nd.vx = nd.vy = 0; continue; }
-      // 제자리로 돌아오는 힘 — 성단 모양이 흐트러지지 않게
       nd.vx += (nd.tx - nd.x) * o.anchorK * alpha;
       nd.vy += (nd.ty - nd.y) * o.anchorK * alpha;
       nd.vx *= o.decay; nd.vy *= o.decay;
@@ -279,14 +295,19 @@ export function createGraph(canvas, graph, opt = {}) {
     alpha *= 0.985;
   }
 
-  /* ── 배경 별 (월드 좌표 고정) ── */
-  let seed = 20261129;
+  /* ── 별하늘 ── */
+  let seed = 20261206;
   const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-  const stars = Array.from({ length: 340 }, () => ({
-    x: (rnd() - 0.5) * 3600, y: (rnd() - 0.5) * 2800, r: 0.35 + rnd() * 1.15, a: 0.04 + rnd() * 0.2
+  const stars = Array.from({ length: 620 }, () => {
+    const rr = Math.pow(rnd(), 0.62) * 2350;
+    const a = rnd() * TAU;
+    return { x: Math.cos(a) * rr, y: Math.sin(a) * rr * 0.92, r: 0.35 + rnd() * 1.25, a: 0.05 + rnd() * 0.26, tw: rnd() };
+  });
+  const sparkles = Array.from({ length: 7 }, () => ({
+    x: (rnd() - 0.5) * 2200, y: (rnd() - 0.5) * 1900, s: 3 + rnd() * 4
   }));
 
-  const clampK = k => Math.min(3.2, Math.max(0.3, k));
+  const clampK = k => Math.min(6, Math.max(0.28, k));
   const roundRect = (c, x, y, w, h, r) => {
     c.moveTo(x + r, y);
     c.arcTo(x + w, y, x + w, y + h, r);
@@ -302,35 +323,144 @@ export function createGraph(canvas, graph, opt = {}) {
     const r = parseInt(n.slice(0, 2), 16) || 0, g = parseInt(n.slice(2, 4), 16) || 0, b = parseInt(n.slice(4, 6), 16) || 0;
     return `rgba(${r},${g},${b},${a})`;
   };
+  const mixWhite = (hex, t = 0.45) => {
+    const h = String(hex).replace('#', '');
+    const n = h.length === 3 ? h.split('').map(c => c + c).join('') : h;
+    const r = parseInt(n.slice(0, 2), 16) || 0, g = parseInt(n.slice(2, 4), 16) || 0, b = parseInt(n.slice(4, 6), 16) || 0;
+    const f = v => Math.round(v + (255 - v) * t);
+    return `rgb(${f(r)},${f(g)},${f(b)})`;
+  };
+
+  /* ── 점 글로우 스프라이트 (색마다 한 번만) ── */
+  const sprites = new Map();
+  function sprite(color) {
+    if (sprites.has(color)) return sprites.get(color);
+    const c = document.createElement('canvas');
+    c.width = c.height = 128;
+    const g = c.getContext('2d');
+    const gr = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+    gr.addColorStop(0, hexA(color, 0.98));
+    gr.addColorStop(0.1, hexA(color, 0.6));
+    gr.addColorStop(0.3, hexA(color, 0.24));
+    gr.addColorStop(0.6, hexA(color, 0.07));
+    gr.addColorStop(1, hexA(color, 0));
+    g.fillStyle = gr;
+    g.fillRect(0, 0, 128, 128);
+    sprites.set(color, c);
+    return c;
+  }
 
   /* ── 그리기 ── */
+  const labelBoxes = [];
   function draw() {
+    // 배경 — 딥 코스모스 + 아주 옅은 색온도 차
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.fillStyle = o.bg;
+    const bg = ctx.createRadialGradient(W * 0.5, H * 0.42, 0, W * 0.5, H * 0.52, Math.max(W, H) * 0.82);
+    bg.addColorStop(0, '#0a0c14');
+    bg.addColorStop(0.55, '#07080e');
+    bg.addColorStop(1, '#030409');
+    ctx.fillStyle = bg;
     ctx.fillRect(0, 0, W, H);
+    // 아주 옅은 성운 띠 (화면 고정)
+    const neb = (cx, cy, rr, col, al) => {
+      const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, rr);
+      g.addColorStop(0, hexA(col, al));
+      g.addColorStop(1, hexA(col, 0));
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.arc(cx, cy, rr, 0, TAU); ctx.fill();
+    };
+    neb(W * 0.2, H * 0.16, Math.max(W, H) * 0.4, '#5b6bd6', 0.045);
+    neb(W * 0.86, H * 0.82, Math.max(W, H) * 0.42, '#7a4bb0', 0.035);
+    neb(W * 0.7, H * 0.2, Math.max(W, H) * 0.3, '#2f6b8f', 0.03);
 
     ctx.setTransform(dpr * view.k, 0, 0, dpr * view.k, dpr * view.x, dpr * view.y);
 
-    // 성단 안개 (별자리 성단의 은은한 빛)
+    /* ── 원형 궤도 오라 ── */
+    const R = haloR;
+    const k = view.k;
+    ctx.save();
+    if (stretchY > 1) ctx.scale(1, stretchY);
+    let g = ctx.createRadialGradient(0, 0, 0, 0, 0, R);
+    g.addColorStop(0, 'rgba(9,11,22,0.42)');
+    g.addColorStop(0.62, 'rgba(6,7,15,0.42)');
+    g.addColorStop(1, 'rgba(4,5,11,0.6)');
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.arc(0, 0, R, 0, TAU); ctx.fill();
+
+    // 안쪽에 아주 옅은 은하 빛
+    g = ctx.createRadialGradient(0, 0, 0, 0, 0, R * 0.82);
+    g.addColorStop(0, 'rgba(96,104,190,0.055)');
+    g.addColorStop(0.55, 'rgba(96,104,190,0.02)');
+    g.addColorStop(1, 'rgba(96,104,190,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.arc(0, 0, R * 0.82, 0, TAU); ctx.fill();
+
+    // 궤도 가장자리의 부드러운 빛
+    g = ctx.createRadialGradient(0, 0, R * 0.66, 0, 0, R * 1.2);
+    g.addColorStop(0, 'rgba(110,128,230,0)');
+    g.addColorStop(0.66, 'rgba(110,128,230,0.045)');
+    g.addColorStop(0.85, 'rgba(150,128,230,0.075)');
+    g.addColorStop(1, 'rgba(90,100,190,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.arc(0, 0, R * 1.2, 0, TAU); ctx.fill();
+
+    const lw = 1 / k;
+    const rim = ctx.createLinearGradient(-R * 0.8, -R, R * 0.7, R);
+    rim.addColorStop(0, 'rgba(214,224,255,0.22)');
+    rim.addColorStop(0.35, 'rgba(150,168,255,0.06)');
+    rim.addColorStop(0.66, 'rgba(178,150,255,0.13)');
+    rim.addColorStop(1, 'rgba(140,160,255,0.04)');
+    ctx.beginPath(); ctx.arc(0, 0, R, 0, TAU);
+    ctx.strokeStyle = rim; ctx.lineWidth = lw; ctx.stroke();
+    ctx.beginPath(); ctx.arc(0, 0, R, 0, TAU);
+    ctx.strokeStyle = 'rgba(150,166,255,0.05)'; ctx.lineWidth = lw * 7; ctx.stroke();
+    ctx.beginPath(); ctx.arc(0, 0, R + lw * 3.4, 0, TAU);
+    ctx.strokeStyle = 'rgba(140,158,255,0.035)'; ctx.lineWidth = lw * 12; ctx.stroke();
+    ctx.beginPath(); ctx.arc(0, 0, R * 0.905, 0, TAU);
+    ctx.setLineDash([7, 26]);
+    ctx.strokeStyle = 'rgba(166,182,255,0.055)'; ctx.lineWidth = lw * 0.7; ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+
+    /* ── 성단 성운 ── */
     for (const h of hubs) {
       if (!visible(h)) continue;
-      const rad = (h.lobe || 24) * 2.05;
-      const sx = h.ax * view.k + view.x, sy = h.ay * view.k + view.y;
-      if (sx < -rad * view.k || sx > W + rad * view.k || sy < -rad * view.k || sy > H + rad * view.k) continue;
-      const g = ctx.createRadialGradient(h.ax, h.ay, 0, h.ax, h.ay, rad);
-      g.addColorStop(0, hexA(o.colorOf(h), 0.115));
-      g.addColorStop(0.55, hexA(o.colorOf(h), 0.038));
-      g.addColorStop(1, hexA(o.colorOf(h), 0));
-      ctx.fillStyle = g;
+      const rad = (h.lobe || 24) * (items.length < 90 ? 3.1 : 2.25);
+      const sx = h.ax * k + view.x, sy = h.ay * k + view.y;
+      if (sx < -rad * k || sx > W + rad * k || sy < -rad * k || sy > H + rad * k) continue;
+      const c = o.colorOf(h);
+      const hot = h === hovered || h === selected;
+      const gg = ctx.createRadialGradient(h.ax, h.ay, 0, h.ax, h.ay, rad);
+      gg.addColorStop(0, hexA(c, hot ? 0.3 : 0.21));
+      gg.addColorStop(0.2, hexA(c, hot ? 0.16 : 0.11));
+      gg.addColorStop(0.52, hexA(c, 0.042));
+      gg.addColorStop(1, hexA(c, 0));
+      ctx.fillStyle = gg;
       ctx.beginPath(); ctx.arc(h.ax, h.ay, rad, 0, TAU); ctx.fill();
     }
 
-    // 배경 별
+    /* ── 별 ── */
     for (const s of stars) {
+      const tw = 0.75 + 0.25 * Math.sin(s.tw * 6.283);
       ctx.beginPath();
-      ctx.arc(s.x, s.y, s.r / Math.max(0.75, view.k), 0, TAU);
-      ctx.fillStyle = `rgba(226,234,255,${s.a})`;
+      ctx.arc(s.x, s.y, Math.max(0.35, s.r / Math.max(0.7, k)), 0, TAU);
+      ctx.fillStyle = `rgba(226,234,255,${s.a * tw})`;
       ctx.fill();
+    }
+    for (const sp of sparkles) {
+      const rad = sp.s / Math.max(0.8, k);
+      const gg = ctx.createRadialGradient(sp.x, sp.y, 0, sp.x, sp.y, rad * 2.4);
+      gg.addColorStop(0, 'rgba(226,236,255,0.55)');
+      gg.addColorStop(0.3, 'rgba(190,210,255,0.12)');
+      gg.addColorStop(1, 'rgba(190,210,255,0)');
+      ctx.fillStyle = gg;
+      ctx.beginPath(); ctx.arc(sp.x, sp.y, rad * 2.4, 0, TAU); ctx.fill();
+      ctx.strokeStyle = 'rgba(226,236,255,0.28)';
+      ctx.lineWidth = 0.7 / k;
+      ctx.beginPath();
+      ctx.moveTo(sp.x - rad * 1.8, sp.y); ctx.lineTo(sp.x + rad * 1.8, sp.y);
+      ctx.moveTo(sp.x, sp.y - rad * 1.8); ctx.lineTo(sp.x, sp.y + rad * 1.8);
+      ctx.stroke();
     }
 
     const focus = focusOf();
@@ -339,185 +469,229 @@ export function createGraph(canvas, graph, opt = {}) {
     if (focus && hi) { litSet.add(focus.id); hi.forEach(id => litSet.add(id)); }
     const lit = n => visible(n) && (!hi || litSet.has(n.id));
 
-    // 연결선 — 성단 색별로 묶어 그린다
+    /* ── 연결선 ── */
     const byColor = new Map();
     const plain = [];
     for (const l of L) {
       if (!visible(l.s) || !visible(l.t)) continue;
-      const hot = hi && litSet.has(l.s.id) && litSet.has(l.t.id);
-      if (hot) continue;
+      if (hi && litSet.has(l.s.id) && litSet.has(l.t.id)) continue;
       if (l.kind === 'topic' || l.kind === 'mesh') {
         const c = o.colorOf(l.s);
         if (!byColor.has(c)) byColor.set(c, []);
         byColor.get(c).push(l);
-      } else plain.push(l);   // 다리 연결
+      } else plain.push(l);
     }
     const dimmed = !!hi;
     for (const [c, arr] of byColor) {
       ctx.beginPath();
       for (const l of arr) { ctx.moveTo(l.s.x, l.s.y); ctx.lineTo(l.t.x, l.t.y); }
       ctx.strokeStyle = c;
-      ctx.globalAlpha = dimmed ? 0.055 : 0.15;
-      ctx.lineWidth = 0.62 / Math.max(0.8, view.k);
+      ctx.globalAlpha = dimmed ? 0.05 : 0.13;
+      ctx.lineWidth = 0.5 / Math.max(0.75, k);
       ctx.stroke();
     }
     if (plain.length) {
       ctx.beginPath();
       for (const l of plain) { ctx.moveTo(l.s.x, l.s.y); ctx.lineTo(l.t.x, l.t.y); }
-      ctx.strokeStyle = 'rgba(190,206,238,0.055)';
+      ctx.strokeStyle = 'rgba(196,210,240,0.05)';
       ctx.globalAlpha = 1;
-      ctx.lineWidth = 0.55 / Math.max(0.8, view.k);
+      ctx.lineWidth = 0.45 / Math.max(0.75, k);
       ctx.stroke();
     }
-    // 선택·호버 시 그 이웃 연결만 선명하게
     if (hi) {
       ctx.beginPath();
       for (const l of L) {
         if (!litSet.has(l.s.id) || !litSet.has(l.t.id)) continue;
         ctx.moveTo(l.s.x, l.s.y); ctx.lineTo(l.t.x, l.t.y);
       }
-      const c = o.colorOf(focus);
-      ctx.strokeStyle = c;
-      ctx.globalAlpha = 0.52;
-      ctx.lineWidth = 0.95 / Math.max(0.8, view.k);
+      ctx.strokeStyle = o.colorOf(focus);
+      ctx.globalAlpha = 0.5;
+      ctx.lineWidth = 0.85 / Math.max(0.75, k);
       ctx.stroke();
     }
     ctx.globalAlpha = 1;
 
-    // 점
+    /* ── 메모 별 (글로우) — 더하기 혼합으로 성운처럼 겹쳐 빛나게 ── */
+    ctx.globalCompositeOperation = 'lighter';
     for (const n of items) {
       if (!visible(n)) continue;
+      const nsx = n.x * k + view.x, nsy = n.y * k + view.y;
+      if (nsx < -48 || nsx > W + 48 || nsy < -48 || nsy > H + 48) continue;
       const on_ = lit(n);
       const c = o.colorOf(n);
       const isFocus = focus === n;
       if (!on_) {
-        ctx.beginPath(); ctx.arc(n.x, n.y, n.r * 0.82, 0, TAU);
-        ctx.fillStyle = 'rgba(148,162,190,0.16)'; ctx.fill();
+        ctx.beginPath(); ctx.arc(n.x, n.y, Math.max(0.7, n.r * 0.7), 0, TAU);
+        ctx.fillStyle = 'rgba(148,162,190,0.13)'; ctx.fill();
         continue;
       }
-      if (isFocus || (hi && litSet.has(n.id))) {
-        ctx.beginPath(); ctx.arc(n.x, n.y, n.r + 3.6 / view.k, 0, TAU);
-        ctx.fillStyle = hexA(c, isFocus ? 0.26 : 0.14); ctx.fill();
-      }
-      ctx.beginPath(); ctx.arc(n.x, n.y, n.r * 2.1, 0, TAU);
-      ctx.fillStyle = hexA(c, 0.09); ctx.fill();
-      ctx.beginPath(); ctx.arc(n.x, n.y, n.r, 0, TAU);
-      ctx.fillStyle = c; ctx.globalAlpha = dimmed ? 0.8 : 0.96; ctx.fill(); ctx.globalAlpha = 1;
+      const near = hi && litSet.has(n.id);
+      const sz = Math.max(n.r * 12, (isFocus ? 42 : (items.length < 90 ? 42 : 30)) / k) * (isFocus ? 1.3 : 1);
+      const sp = sprite(c);
+      ctx.globalAlpha = (isFocus ? 1 : near ? 0.95 : dimmed ? 0.4 : 0.62) * (n.tw || 0.85);
+      ctx.drawImage(sp, n.x - sz / 2, n.y - sz / 2, sz, sz);
+      ctx.globalAlpha = 1;
+      const cr = Math.max(n.r * 0.55, (isFocus ? 1.8 : 0.95) / k);
+      ctx.beginPath(); ctx.arc(n.x, n.y, cr, 0, TAU);
+      ctx.fillStyle = mixWhite(c, isFocus ? 0.75 : 0.2 + 0.4 * (n.tw || 0.5));
+      ctx.fill();
       if (isFocus) {
-        ctx.beginPath(); ctx.arc(n.x, n.y, n.r + 5.5 / view.k, 0, TAU);
-        ctx.strokeStyle = 'rgba(255,255,255,0.9)'; ctx.lineWidth = 1.1 / view.k; ctx.stroke();
+        ctx.beginPath(); ctx.arc(n.x, n.y, cr + 5 / k, 0, TAU);
+        ctx.strokeStyle = 'rgba(255,255,255,0.85)'; ctx.lineWidth = 1 / k; ctx.stroke();
       }
     }
+    ctx.globalCompositeOperation = 'source-over';
 
-    /* ── 라벨 LOD — 월드 좌표에서 그리되 글자는 화면 크기로 고정 ── */
-    const k = view.k;
+    /* ── 라벨은 화면 좌표에서 (글자 크기가 줌과 무관하게 선명하게) ── */
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    labelBoxes.length = 0;
     const wide = W >= 720;
-    const sc = 1 / clampK(k);                 // 화면 px → 월드 단위
-    const cap = k < 0.8 ? (wide ? 8 : 5)
-      : k < 1.15 ? (wide ? 10 : 6)
-        : k < 1.6 ? (wide ? 14 : 10) : 99;
+    const cap = labelMode === 'pick'
+      ? (wide ? 99 : (k < 0.62 ? 13 : 99))
+      : k < 0.6 ? (wide ? 13 : 9)
+        : k < 0.95 ? (wide ? 17 : 12)
+          : k < 1.5 ? (wide ? 21 : 16) : 99;
+    const hudTop = wide ? 50 : 46;
+    const inStage = (x, y, w, h) => x > 8 && x + w < W - 8 && y > hudTop && y + h < H - 46;
+    const overlap = (b, pad = 4) => labelBoxes.some(o => b.x < o.x + o.w + pad && b.x + b.w + pad > o.x && b.y < o.y + o.h + pad && b.y + b.h + pad > o.y);
 
-    const boxes = [];
-    const hits = (x, y, w, h) => boxes.some(b => x < b.x + b.w && x + w > b.x && y < b.y + b.h && y + h > b.y);
-    const onScreen = n => {
-      const x = n.x * k + view.x, y = n.y * k + view.y;
-      return x > 6 && x < W - 6 && y > 34 && y < H - 6;
-    };
-
-    // 허브 알약 — 연결이 많은 순서로, 화면 안에 들어오는 것만
-    const hubOrder = hubs.filter(h => visible(h) && lit(h))
+    const cand = hubs.filter(h => visible(h) && lit(h))
       .sort((a, b) => (b === focus) - (a === focus) || (b.weight || 0) - (a.weight || 0));
     let shown = 0;
-    for (const h of hubOrder) {
-      const forced = h === focus || h === hovered || (focus && focus.hub && nbr.get(focus.id).has(h.id));
+    for (const h of cand) {
+      const forced = h === focus || h === hovered;
       if (!forced && shown >= cap) continue;
-      // 성단 바깥쪽 가장자리에 알약을 둔다 (이웃 성단 점들과 덜 겹치게)
-      const dirLen = Math.hypot(h.ax, h.ay) || 1;
-      const ux = h.ax / dirLen, uy = h.ay / dirLen;
-      const labX = h.x + ux * (h.lobe * 0.78 + 10 * sc);
-      const labY = h.y + uy * (h.lobe * 0.78 + 10 * sc);
-      if (!onScreen({ x: labX, y: labY })) continue;
-      const big = (h.weight || 0) > 14;
-      const fs = (wide ? (big ? 11.6 : 10.8) : (big ? 10.8 : 10.1)) * sc;
-      ctx.font = `${big ? 600 : 500} ${fs}px ${o.font}`;
-      const tw = ctx.measureText(h.label).width;
-      const pad = 7.6 * sc, hh = (big ? 19.5 : 17.8) * sc;
-      const bw = tw + pad * 2;
-      const bx = labX - bw / 2, by = labY - hh / 2;
-      if (hits(bx - 2 * sc, by - 2 * sc, bw + 4 * sc, hh + 4 * sc)) continue;
-      boxes.push({ x: bx - 2 * sc, y: by - 2 * sc, w: bw + 4 * sc, h: hh + 4 * sc });
       const c = o.colorOf(h);
-      const isFocus = h === focus || h === hovered;
-      ctx.beginPath();
-      roundRect(ctx, bx, by, bw, hh, hh / 2);
-      ctx.fillStyle = isFocus ? hexA(c, 0.22) : 'rgba(8,10,15,0.78)';
-      ctx.fill();
-      ctx.strokeStyle = isFocus ? hexA(c, 0.88) : hexA(c, big ? 0.46 : 0.28);
-      ctx.lineWidth = (isFocus ? 1.15 : 0.9) * sc;
-      ctx.stroke();
-      ctx.fillStyle = isFocus ? '#ffffff' : hexA(c, 0.94);
-      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.fillText(h.label, labX, labY + 0.6 * sc);
-      // 알약과 중심 점을 잇는 짧은 선
-      const dxv = h.x - labX, dyv = h.y - labY, dl = Math.hypot(dxv, dyv) || 1;
-      ctx.beginPath();
-      ctx.moveTo(labX + (dxv / dl) * (bw / 2), labY + (dyv / dl) * (hh / 2));
-      ctx.lineTo(h.x - (dxv / dl) * (h.r + 2 * sc), h.y - (dyv / dl) * (h.r + 2 * sc));
-      ctx.strokeStyle = hexA(c, 0.22); ctx.lineWidth = 0.7 * sc; ctx.stroke();
+      const name = h.label, num = String(h.weight || 0);
+      const big = (h.weight || 0) >= 24;
+      const fs = big ? 11.4 : 10.8;
+      ctx.font = `${big || forced ? 600 : 500} ${fs}px ${o.font}`;
+      const tw = ctx.measureText(name).width;
+      ctx.font = `600 9.2px ${o.mono}`;
+      const nw = ctx.measureText(num).width;
+      const padX = 9, dot = 5, gap = 6, gap2 = 7;
+      const bw = padX + dot + gap + tw + gap2 + nw + padX;
+      const bh = 21;
+      const sx0 = h.x * k + view.x, sy0 = h.y * k + view.y;
+      const lobePx = h.lobe * k;
+      const baseA = (Math.atan2(h.ay, h.ax) || -Math.PI / 2);
+      const angles = [baseA, baseA - 0.55, baseA + 0.55, baseA - 1.05, baseA + 1.05, -Math.PI / 2, Math.PI / 2, 0, Math.PI, baseA - 1.6, baseA + 1.6];
+      const dists = [lobePx * 0.92 + 15 + bh / 2, lobePx + 40 + bh / 2, lobePx * 1.25 + 56 + bh / 2];
+      let box = null, lx = 0, ly = 0;
+      let bestScore = Infinity, bestOv = Infinity, bestBox = null, bestLx = 0, bestLy = 0;
+      for (const dist of dists) {
+        for (const a of angles) {
+          lx = sx0 + Math.cos(a) * dist;
+          ly = sy0 + Math.sin(a) * dist;
+          const b = { x: lx - bw / 2, y: ly - bh / 2, w: bw, h: bh };
+          if (!inStage(b.x, b.y, b.w, b.h)) continue;
+          // 겹침 정도를 점수로: 가장 적게 겹치는 자리를 고른다
+          let ov = 0;
+          for (const ob of labelBoxes) {
+            const ox = Math.min(b.x + b.w, ob.x + ob.w) - Math.max(b.x, ob.x);
+            const oy = Math.min(b.y + b.h, ob.y + ob.h) - Math.max(b.y, ob.y);
+            if (ox > -4 && oy > -4) ov += Math.max(0, ox + 4) * Math.max(0, oy + 4);
+          }
+          const score = ov * 10 + dist * 0.35;
+          if (score < bestScore) { bestScore = score; bestOv = ov; bestBox = b; bestLx = lx; bestLy = ly; }
+          if (ov === 0) { box = b; break; }
+        }
+        if (box) break;
+      }
+      if (!box) {
+        // 겹치지 않는 자리가 없으면 (직접 고른 성단이 아니면) 이름을 비켜 둔다
+        if (!forced && bestOv > 60) continue;
+        box = bestBox; lx = bestLx; ly = bestLy;
+      }
+      if (!box) continue;
+      labelBoxes.push({ ...box, hub: h });
       shown++;
+
+      const isFocus = forced;
+      ctx.beginPath();
+      roundRect(ctx, box.x, box.y, bw, bh, bh / 2);
+      ctx.fillStyle = isFocus ? hexA(c, 0.24) : 'rgba(8,10,17,0.74)';
+      ctx.fill();
+      ctx.strokeStyle = isFocus ? hexA(c, 0.9) : hexA(c, 0.26);
+      ctx.lineWidth = isFocus ? 1.1 : 0.8;
+      ctx.stroke();
+      // 컬러 도트
+      ctx.beginPath();
+      ctx.arc(box.x + padX + dot / 2, box.y + bh / 2, dot / 2, 0, TAU);
+      ctx.fillStyle = mixWhite(c, 0.15);
+      ctx.shadowColor = hexA(c, 0.95);
+      ctx.shadowBlur = 7;
+      ctx.fill();
+      ctx.shadowBlur = 0;
+      ctx.font = `${big || isFocus ? 600 : 500} ${fs}px ${o.font}`;
+      ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+      ctx.fillStyle = isFocus ? '#ffffff' : 'rgba(240,244,252,0.94)';
+      ctx.fillText(name, box.x + padX + dot + gap, box.y + bh / 2 + 0.5);
+      ctx.font = `600 9.2px ${o.mono}`;
+      ctx.textAlign = 'right';
+      ctx.fillStyle = hexA(c, 0.8);
+      ctx.fillText(num, box.x + bw - padX, box.y + bh / 2 + 0.6);
     }
 
-    // 메모 라벨 — 확대했거나, 선택·호버된 이웃일 때만
-    const itemCap = wide ? 46 : 16;
-    const rank = n => (n === focus ? 3 : hi && litSet.has(n.id) ? 2 : k >= 0.9 && onScreen(n) ? 1 : 0);
-    let icount = 0;
-    if (k >= 0.86 || hi) {
-      const itemOrder = items.filter(n => visible(n) && lit(n) && rank(n) > 0)
+    /* ── 메모 제목: 골라 보기 / 확대 / 선택 이웃 ── */
+    const showAll = labelMode === 'pick';
+    const few = items.length <= 60;   // 샘플처럼 적을 때는 이름을 바로 보여 준다
+    if (showAll || few || hi || k >= 1.4) {
+      const itemCap = showAll ? (wide ? 46 : 16) : few ? (wide ? 24 : 10) : (wide ? 30 : 12);
+      const rank = n => (n === focus ? 3 : hi && litSet.has(n.id) ? 2 : 1);
+      const list = items.filter(n => visible(n) && lit(n) && (showAll || few ? true : (hi ? litSet.has(n.id) : k >= 1.4)))
         .sort((a, b) => rank(b) - rank(a) || degOf(b) - degOf(a));
-      for (const n of itemOrder) {
-        if (icount >= itemCap) break;
+      let ic = 0;
+      for (const n of list) {
+        if (ic >= itemCap) break;
         const isFocus = n === focus;
         const near = hi && litSet.has(n.id);
-        if (!(isFocus || near || k >= 0.9)) continue;
-        if (!onScreen(n)) continue;
-        const fs = 10.3 * sc;
+        const x0 = n.x * k + view.x, y0 = n.y * k + view.y;
+        if (x0 < 12 || x0 > W - 12 || y0 < hudTop || y0 > H - 34) continue;
+        const fs = isFocus ? 10.6 : 10;
         ctx.font = `${isFocus ? 600 : 400} ${fs}px ${o.font}`;
-        const txt = clip(n.label, wide ? 20 : 15);
+        const txt = clip(n.label, wide ? 18 : 12);
         const tw = ctx.measureText(txt).width;
-        const x = n.x - tw / 2, y = n.y + n.r + 3.6 * sc;
-        if (hits(x - 3 * sc, y, tw + 6 * sc, fs * 1.3)) continue;
-        boxes.push({ x: x - 3 * sc, y, w: tw + 6 * sc, h: fs * 1.3 });
+        const bx = x0 - tw / 2, by = y0 + Math.max(5, n.r * k + 3);
+        const box = { x: bx - 3, y: by - 1, w: tw + 6, h: fs * 1.35 + 2, hub: null };
+        if (overlap(box, 2)) continue;
+        labelBoxes.push(box);
         ctx.textAlign = 'center'; ctx.textBaseline = 'top';
-        ctx.strokeStyle = 'rgba(5,7,11,0.92)';
-        ctx.lineWidth = 2.6 * sc;
-        ctx.strokeText(txt, n.x, y);
-        ctx.fillStyle = isFocus ? '#ffffff' : near ? 'rgba(240,245,255,0.95)' : 'rgba(226,234,248,0.74)';
-        ctx.fillText(txt, n.x, y);
-        icount++;
+        ctx.strokeStyle = 'rgba(4,6,11,0.92)';
+        ctx.lineWidth = 2.6;
+        ctx.strokeText(txt, x0, by);
+        ctx.fillStyle = isFocus ? '#ffffff' : near ? 'rgba(246,249,255,0.96)' : 'rgba(222,230,246,0.72)';
+        ctx.fillText(txt, x0, by);
+        ic++;
       }
     }
     ctx.textAlign = 'start'; ctx.textBaseline = 'alphabetic';
   }
 
   function loop() { tick(); draw(); raf = alpha > 0.004 ? requestAnimationFrame(loop) : 0; }
-  function settle(n = 240) { alpha = Math.min(alpha, 0.55); for (let i = 0; i < n; i++) tick(); alpha = 0.26; }
+  function settle(n = 240) { alpha = Math.min(alpha, 0.55); for (let i = 0; i < n; i++) tick(); alpha = 0.26; draw(); }
   function reheat(a = 0.35) { alpha = Math.max(alpha, a); if (!raf && !document.hidden) raf = requestAnimationFrame(loop); }
-  /* 상태가 바뀌면 바로 그린다. (rAF 대기에 걸리면 확대·선택이 화면에 안 나타나던 문제) */
-  function redraw() {
-    queued = false;
-    draw();
-  }
+  function redraw() { draw(); }
 
   const pt = e => { const r = canvas.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
   const toWorld = (sx, sy) => [(sx - view.x) / view.k, (sy - view.y) / view.k];
 
+  function hitLabel(sx, sy) {
+    for (const b of labelBoxes) {
+      if (sx >= b.x && sx <= b.x + b.w && sy >= b.y && sy <= b.y + b.h) return b.hub;
+    }
+    return null;
+  }
+
   function hit(sx, sy) {
+    const lab = hitLabel(sx, sy);
+    if (lab) return lab;
     const [x, y] = toWorld(sx, sy);
     let found = null, bestD = Infinity;
     for (let i = nodes.length - 1; i >= 0; i--) {
       const n = nodes[i];
       if (!visible(n)) continue;
-      const r = Math.max(n.r + 6 / view.k, (n.hub ? 13 : 8) / view.k);
+      const r = Math.max(n.r + 7 / view.k, (n.hub ? 16 : 8) / view.k);
       const d = (n.x - x) ** 2 + (n.y - y) ** 2;
       if (d <= r * r && d < bestD) { bestD = d; found = n; }
     }
@@ -550,7 +724,7 @@ export function createGraph(canvas, graph, opt = {}) {
     if (pinch && pointers.size === 2) {
       const [a, b] = [...pointers.values()];
       const d = Math.hypot(a[0] - b[0], a[1] - b[1]) || 1;
-      const k = Math.min(6, Math.max(0.3, pinch.k * (d / pinch.d)));
+      const k = Math.min(6, Math.max(0.28, pinch.k * (d / pinch.d)));
       const cx = (a[0] + b[0]) / 2, cy = (a[1] + b[1]) / 2;
       view.x = cx - (cx - view.x) * k / view.k;
       view.y = cy - (cy - view.y) * k / view.k;
@@ -591,13 +765,12 @@ export function createGraph(canvas, graph, opt = {}) {
   canvas.addEventListener('pointerup', up, sig);
   canvas.addEventListener('pointercancel', up, sig);
 
-  // 노드에 고정(fx)된 경우 풀어 주기
   canvas.addEventListener('pointerleave', () => { if (hovered) { hovered = null; on.hover?.(null); redraw(); } }, sig);
 
   canvas.addEventListener('wheel', e => {
     e.preventDefault();
     const [sx, sy] = pt(e);
-    const k = Math.min(6, Math.max(0.3, view.k * Math.exp(-e.deltaY * 0.0014)));
+    const k = Math.min(6, Math.max(0.28, view.k * Math.exp(-e.deltaY * 0.0014)));
     view.x = sx - (sx - view.x) * k / view.k;
     view.y = sy - (sy - view.y) * k / view.k;
     view.k = k; redraw();
@@ -618,26 +791,38 @@ export function createGraph(canvas, graph, opt = {}) {
   function fit(pad = 64) {
     const vis = nodes.filter(visible);
     if (!vis.length) return;
-    pad = Math.max(22, Math.min(pad, Math.min(W, H) * 0.09));
-    // 화면 위에 떠 있는 카드(범례·지표·칩)를 가리지 않게 여백을 둔다
-    const mobile = W < 540;
+    pad = Math.max(6, Math.min(pad, Math.min(W, H) * 0.045));
+    const mobile = W < 640;
     const ins = mobile
-      ? { l: 6, r: 6, t: 148, b: 92 }
-      : { l: 150, r: 42, t: 30, b: 26 };
+      ? { l: 8, r: 8, t: 78, b: 62 }
+      : { l: 26, r: 26, t: 52, b: 66 };
     const aw = Math.max(120, W - ins.l - ins.r), ah = Math.max(120, H - ins.t - ins.b);
+
+    // 필터·검색이 없으면 원형 궤도 전체가 화면에 들어오게
+    if (!match && vis.length === nodes.length) {
+      const R = haloR * 1.015;
+      view.k = Math.max(0.2, Math.min(aw / (2 * R), ah / (2 * haloRY * 1.015)));
+      view.x = ins.l + aw / 2;
+      view.y = ins.t + ah / 2;
+      redraw();
+      return;
+    }
     const q = (arr, p) => arr.slice().sort((a, b) => a - b)[Math.min(arr.length - 1, Math.max(0, Math.round((arr.length - 1) * p)))];
     const xs = vis.map(n => n.x), ys = vis.map(n => n.y);
     let x0 = q(xs, 0), x1 = q(xs, 1), y0 = q(ys, 0), y1 = q(ys, 1);
+    // 궤도 테두리까지 보이도록 조금 넓게
+    const ex = Math.max(60, (x1 - x0) * 0.11), ey = Math.max(60, (y1 - y0) * 0.11);
+    x0 -= ex; x1 += ex; y0 -= ey; y1 += ey;
     const w = Math.max(80, x1 - x0), h = Math.max(80, y1 - y0);
-    const k = Math.min((aw - pad * 2) / w, (ah - pad * 2) / h, 1.5);
-    view.k = Math.max(0.26, k);
+    const k = Math.min((aw - pad * 2) / w, (ah - pad * 2) / h, 2.2);
+    view.k = Math.max(0.24, k);
     view.x = ins.l + aw / 2 - ((x0 + x1) / 2) * view.k;
     view.y = ins.t + ah / 2 - ((y0 + y1) / 2) * view.k;
     redraw();
   }
 
   function zoomBy(f) {
-    const k = Math.min(6, Math.max(0.3, view.k * f));
+    const k = Math.min(6, Math.max(0.28, view.k * f));
     const cx = W / 2, cy = H / 2;
     view.x = cx - (cx - view.x) * k / view.k;
     view.y = cy - (cy - view.y) * k / view.k;
@@ -653,13 +838,13 @@ export function createGraph(canvas, graph, opt = {}) {
       if (selected && !visible(selected)) { selected = null; on.select?.(null); }
       redraw();
     },
+    setLabelMode(m) { labelMode = m === 'pick' ? 'pick' : 'browse'; redraw(); },
     focus(id, k = 1.5) {
       const n = byId.get(id); if (!n) return;
       view.k = Math.min(6, Math.max(view.k, k));
       view.x = W / 2 - n.x * view.k; view.y = H / 2 - n.y * view.k;
       selected = n; on.select?.(n); redraw();
     },
-    /* 성단 하나를 화면에 담는다 */
     focusCluster(label, k = 1.25) {
       const h = hubs.find(x => x.cluster === label);
       if (!h) return;

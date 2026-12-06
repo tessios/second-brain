@@ -7,8 +7,8 @@
   "scope": "/second-brain/",
   "display": "standalone",
   "orientation": "any",
-  "background_color": "#0B0D10",
-  "theme_color": "#ffffff",
+  "background_color": "#05060a",
+  "theme_color": "#05060a",
   "icons": [
     {
       "src": "icons/icon-192.png",

@@ -26,7 +26,7 @@ export const TOPICS = [
   { label: '가족·생활', color: '#FFAD99', terms: { '첫째': 4, '둘째': 4, '어린이집': 4, '독감': 4, '엄마': 4, '아빠': 3, '가족': 3, '아내': 3, '아이들': 3, '여행': 3, '숙소': 3, '주말': 2, '병원': 2, '학교': 2 } }
 ];
 
-export const FALLBACK_TOPIC = { label: '기타·기록', color: '#6E7681' };
+export const FALLBACK_TOPIC = { label: '기타·기록', color: '#7D8AAE' };
 
 const BY_LABEL = new Map(TOPICS.map(t => [t.label, t]));
 

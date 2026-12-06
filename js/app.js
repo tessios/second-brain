@@ -1,7 +1,7 @@
-import { buildGraph, createGraph } from './graph.js';
-import { SOURCES, srcLabel, srcColor, normalizeItem, parseFile, parseText, parseBundle, extractKeywords, stats, sourceCounts, topicCounts, topicColor, pruneKeywords, FALLBACK_TOPIC } from './data.js';
-import { store } from './store.js';
-import { drive } from './drive-sync.js';
+import { buildGraph, createGraph } from './graph.js?v=5';
+import { SOURCES, srcLabel, srcColor, normalizeItem, parseFile, parseText, parseBundle, extractKeywords, stats, sourceCounts, topicCounts, topicColor, pruneKeywords, FALLBACK_TOPIC } from './data.js?v=5';
+import { store } from './store.js?v=5';
+import { drive } from './drive-sync.js?v=5';
 
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -13,9 +13,11 @@ let filterSource = 'all';
 let query = '';
 let panelNode = null;
 let focusLock = false;
+let labelMode = 'browse';    // browse(살펴보기) | pick(골라 보기)
 
 const el = {
-  canvas: $('#graph'), legend: $('#legend'), metrics: $('#metrics'), chips: $('#chips'),
+  canvas: $('#graph'), legend: $('#legend'), chips: $('#chips'), stage: $('#stage'),
+  totalCount: $('#totalCount'), legendBtn: $('#btnLegend'), searchBtn: $('#btnSearch'), graphMode: $('#graphMode'),
   q: $('#q'), qClear: $('#qClear'), strip: $('#strip'), panel: $('#panel'), panelBody: $('#panelBody'),
   panelScrim: $('#panelScrim'), modal: $('#modal'), toast: $('#toast'),
   timeline: $('#timelineList'), timelineMeta: $('#timelineMeta'),
@@ -66,13 +68,14 @@ function build() {
     }
   });
   graph.on('moved', debounce(saveLayout, 500));
+  graph.setLabelMode(labelMode);
   graph.settle(items.length > 220 ? 160 : 280);
   // 캔버스 크기가 잡힌 뒤에 화면에 꽉 차게 (fit을 너무 일찍 부르면 크기를 몰라 축소된다)
   setTimeout(() => { if (graph) graph.fit(52); }, 120);
   window.__sb = { graph, get items() { return items; }, get mode() { return mode; } };
 }
 
-const LAYOUT_V = 2;
+const LAYOUT_V = 3;
 const saveLayout = () => { if (graph) store.setMeta('layout', { v: LAYOUT_V, pos: graph.positions() }); };
 
 /* ───────────── 렌더 ───────────── */
@@ -98,7 +101,7 @@ function renderLegend() {
         <i class="dot-src" data-src="${s}"></i><span>${srcLabel(s)}</span><b>${c.get(s)}</b></button>`).join('');
 
   const tc = [...topicCounts(items).entries()].sort((a, b) => b[1] - a[1]);
-  const max = window.innerWidth < 720 ? 4 : 8;
+  const max = window.innerWidth < 720 ? 21 : 21;
   const keys = tc.slice(0, max).map(([t, n]) =>
     `<button class="cluster-key" data-topic="${esc(t)}" title="${esc(t)} ${n}건">
        <i style="background:${topicColor(t)}"></i><span>${esc(t)}</span></button>`).join('');
@@ -110,9 +113,11 @@ function renderLegend() {
     <div class="cluster-block">
       <h5>성단 <span>${tc.length}</span></h5>
       <div class="cluster-keys">${keys}${more}</div>
-    </div>`;
+    </div>
+    <div class="legend-stats" id="legendStats"></div>`;
   el.legend.querySelectorAll('[data-src]').forEach(b => b.onclick = () => setSource(b.dataset.src));
   el.legend.querySelectorAll('[data-topic]').forEach(b => b.onclick = () => showHub(b.dataset.topic));
+  renderMetrics();
 }
 
 function renderChips() {
@@ -127,11 +132,12 @@ function renderMetrics() {
   const st = stats(items);
   const links = graph?.linkCount ?? 0;
   const hubs = graph?.hubCount ?? st.topics;
-  el.metrics.innerHTML = `
-    <div class="metric"><b>${st.items}</b><span>메모</span></div>
-    <div class="metric"><b>${links}</b><span>연결</span></div>
-    <div class="metric"><b>${hubs}</b><span>주제</span></div>
-    <div class="metric"><b>${st.sources}</b><span>소스</span></div>`;
+  if (el.totalCount) el.totalCount.textContent = `전체 ${st.items}개`;
+  const box = document.getElementById('legendStats');
+  if (box) box.innerHTML =
+    `<div><b>${st.items}</b><span>메모</span></div>
+     <div><b>${links}</b><span>연결</span></div>
+     <div><b>${hubs}</b><span>성단</span></div>`;
 }
 
 function renderStrip() {
@@ -411,9 +417,11 @@ function openPanel(node) {
   if (del) del.onclick = () => removeItem(node.id);
   el.panel.hidden = false;
   el.panelScrim.hidden = window.innerWidth > 860;
+  el.stage.classList.add('panel-open');
 }
 function closePanel(fromGraph = false) {
   el.panel.hidden = true; el.panelScrim.hidden = true; panelNode = null;
+  el.stage.classList.remove('panel-open');
   if (!fromGraph) graph?.clear();
 }
 
@@ -482,6 +490,35 @@ function download(name, text, type = 'application/json') {
 /* ───────────── 이벤트 ───────────── */
 function wire() {
   $$('.tab').forEach(t => t.onclick = () => go(t.dataset.view));
+
+  // 살펴보기 / 골라 보기
+  $$('#graphMode button').forEach(b => b.onclick = () => {
+    labelMode = b.dataset.mode === 'pick' ? 'pick' : 'browse';
+    $$('#graphMode button').forEach(x => {
+      const on = x === b;
+      x.classList.toggle('on', on);
+      x.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+    graph?.setLabelMode(labelMode);
+    if (labelMode === 'pick') toast('메모 이름까지 보여 줍니다');
+  });
+
+  // 범례 팝오버
+  el.legendBtn.onclick = () => {
+    el.legend.hidden = !el.legend.hidden;
+    el.legendBtn.setAttribute('aria-expanded', String(!el.legend.hidden));
+  };
+  document.addEventListener('pointerdown', e => {
+    if (el.legend.hidden) return;
+    if (el.legend.contains(e.target) || el.legendBtn.contains(e.target)) return;
+    el.legend.hidden = true;
+  });
+
+  // 모으면 검색은 동그란 버튼으로
+  el.searchBtn.onclick = () => {
+    const open = el.stage.classList.toggle('search-open');
+    if (open) setTimeout(() => el.q.focus(), 30);
+  };
   $('#btnImport').onclick = () => openModal('import');
   $('#btnImport2').onclick = () => openModal('import');
   el.driveBtn.onclick = onDriveClick;

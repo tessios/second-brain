@@ -1,7 +1,7 @@
-import { buildGraph, createGraph } from './graph.js?v=6';
-import { SOURCES, srcLabel, srcColor, normalizeItem, parseFile, parseText, parseBundle, extractKeywords, stats, sourceCounts, topicCounts, topicColor, pruneKeywords, FALLBACK_TOPIC } from './data.js?v=6';
-import { store } from './store.js?v=6';
-import { drive } from './drive-sync.js?v=6';
+import { buildGraph, createGraph } from './graph.js?v=7';
+import { SOURCES, srcLabel, srcColor, normalizeItem, parseFile, parseText, parseBundle, extractKeywords, stats, sourceCounts, topicCounts, topicColor, pruneKeywords, FALLBACK_TOPIC } from './data.js?v=7';
+import { store } from './store.js?v=7';
+import { drive } from './drive-sync.js?v=7';
 
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];

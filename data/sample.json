@@ -32,6 +32,8 @@
     {"id":"s27","source":"doc","kind":"문서","title":"2027년 업무계획 초안","date":"2026-11-26","time":"","duration":0,"summary":"내년 업무계획 초안. 3개 축과 세부 과제 목록으로 구성했습니다.","bullets":[],"keywords":["보고서","일정","교육","데이터"],"decisions":0,"actions":0,"speakers":0},
     {"id":"s28","source":"doc","kind":"교안","title":"용접 교육 교안 개정본","date":"2026-11-19","time":"","duration":0,"summary":"교육 교안 개정본. 사례 사진과 퀴즈를 추가했습니다.","bullets":[],"keywords":["교육","용접","절차서"],"decisions":0,"actions":0,"speakers":0},
     {"id":"s29","source":"doc","kind":"회의록","title":"품질 회의록 모음","date":"2026-11-14","time":"","duration":0,"summary":"한 달간 품질 회의록을 한 문서로 모았습니다.","bullets":[],"keywords":["품질보증","보고서","점검"],"decisions":0,"actions":0,"speakers":0},
-    {"id":"s30","source":"doc","kind":"스프레드시트","title":"검사 현황 집계표","date":"2026-11-02","time":"","duration":0,"summary":"이번 달 검사 건수와 지적 사항을 집계했습니다.","bullets":[],"keywords":["검사","데이터","보고서","점검"],"decisions":0,"actions":0,"speakers":0}
+    {"id":"s30","source":"doc","kind":"스프레드시트","title":"검사 현황 집계표","date":"2026-11-02","time":"","duration":0,"summary":"이번 달 검사 건수와 지적 사항을 집계했습니다.","bullets":[],"keywords":["검사","데이터","보고서","점검"],"decisions":0,"actions":0,"speakers":0},
+    {"id":"s31","source":"card","kind":"연락처","title":"김○○ · ○○건설","date":"2026-11-28","time":"","duration":0,"summary":"○○건설 해외현장 품질보증팀 책임매니저. 010-0000-0000 · example@example.com","bullets":["○○건설 · 해외현장 / 품질보증팀 · 책임매니저","휴대 010-0000-0000","이메일 example@example.com","본사 ○○시 ○○구 ○○로 00"],"keywords":["명함","원자력","품질보증","현장"],"decisions":0,"actions":0,"speakers":0},
+    {"id":"s32","source":"card","kind":"연락처","title":"박○○ · ○○검사기술","date":"2026-11-28","time":"","duration":0,"summary":"○○검사기술 기술연구소 책임연구원. 비파괴검사(NDT)·용접 후 열처리(PWHT). 010-0000-0000 · example@example.com","bullets":["○○검사기술 · 기술연구소 · 책임연구원","휴대 010-0000-0000","유선 00-000-0000 · 팩스 00-000-0000","이메일 example@example.com"],"keywords":["명함","NDT","PWHT","비파괴","품질검사"],"decisions":0,"actions":0,"speakers":0}
   ]
 }

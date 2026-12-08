@@ -212,6 +212,7 @@ main { padding-top: calc(var(--topbar) + var(--safe-t)); height: 100dvh; }
 .legend-row i.dot-src[data-src="hemory"] { border-radius: 1px; background: #e0a052; }
 .legend-row i.dot-src[data-src="doc"] { border-radius: 1px; transform: rotate(45deg); background: #68a8cc; }
 .legend-row i.dot-src[data-src="keep"] { border-radius: 1px; background: #5aa87c; }
+.legend-row i.dot-src[data-src="card"] { width: 9px; height: 6px; border-radius: 1px; transform: rotate(-10deg); background: #cdb87f; }
 .cluster-block { margin-top: 10px; padding-top: 9px; border-top: 1px solid rgba(255,255,255,.07); }
 .cluster-block h5 {
   display: flex; align-items: center; justify-content: space-between;

@@ -1,6 +1,6 @@
 /* data.js — 소스 정의, 가져오기 파서, 주제·키워드 정리 */
 
-import { tagItem, topicsOf, extractKeywords as extractKw, topicColor, FALLBACK_TOPIC } from './topics.js?v=6';
+import { tagItem, topicsOf, extractKeywords as extractKw, topicColor, FALLBACK_TOPIC } from './topics.js?v=7';
 
 export { extractKw as extractKeywords };
 export { topicColor, topicsOf, FALLBACK_TOPIC };
@@ -10,15 +10,18 @@ export const SOURCES = {
   clovanote: { label: '클로바노트·통화', color: '#B49BFF' },
   keep:      { label: 'Google Keep',    color: '#5BE49B' },
   doc:       { label: '문서·메모',       color: '#68C7F2' },
+  card:      { label: '명함',           color: '#E9D6A5' },
   memo:      { label: '빠른 메모',       color: '#F08A8A' }
 };
 
 /* 번들·가져오기 파일마다 다르게 적히는 소스 이름을 하나로 모은다.
-   (클로바노트 번들은 'clova'로 오고, 통화녹음은 'clovanote'로 와서 범례에서 242건이 빠지던 문제) */
+   (클로바노트 번들은 'clova'로 오고, 통화녹음은 'clovanote'로 와서 범례에서 242건이 빠지던 문제)
+   명함은 source "card"(business_card·contact·명함)로 오고, 모르는 이름은 'memo'로 떨어진다. */
 const SOURCE_ALIAS = {
   clova: 'clovanote', 'clova-note': 'clovanote', clovanotes: 'clovanote', call: 'clovanote', 통화: 'clovanote',
   hemory: 'hemory', recording: 'hemory', 'hemory-rec': 'hemory',
   keep: 'keep', 'google-keep': 'keep',
+  card: 'card', cards: 'card', 'business-card': 'card', business_card: 'card', contact: 'card', 명함: 'card',
   doc: 'doc', document: 'doc', docs: 'doc', file: 'doc',
   memo: 'memo', note: 'memo', quick: 'memo', text: 'memo', txt: 'memo'
 };

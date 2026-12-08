@@ -1,7 +1,7 @@
 # Second Brain — 세컨드 브레인
 
 내 녹음·메모·회의록을 한 장의 지도로 보는 정적 웹앱입니다.
-Hemory 녹음, 클로바노트/통화 전사, Google Keep, 드라이브 문서를 한 화면에서 연결해 봅니다.
+Hemory 녹음, 클로바노트/통화 전사, Google Keep, 드라이브 문서, 명함을 한 화면에서 연결해 봅니다.
 
 🔗 https://tessios.github.io/second-brain/
 
@@ -19,6 +19,7 @@ Hemory 녹음, 클로바노트/통화 전사, Google Keep, 드라이브 문서�
 - **가져오기** — 내보낸 번들 JSON, Google Keep Takeout(.json/.html), 클로바노트·텍스트(.txt/.md) 드래그앤드롭, 또는 붙여넣기.
 - **Drive 자동 동기화** — 상단 `Drive 연결`을 한 번 누르면, 이후로는 열 때마다 구글 드라이브의 `second_brain_bundle.json`을 확인해 새 판이면 바로 지도에 반영합니다.
 - **빠른 메모** — 그 자리에서 적고 바로 지도에 붙입니다.
+- **명함** — 명함에서 옮긴 연락처는 `source: "card"`로 들어와 다른 메모와 같은 그래프·타임라인·검색에 섞이고, 범례·필터의 `명함` 칩으로 모아 봅니다. 현장·회의에서 받은 사람을 그 자리에서 찾아보는 용도입니다. 실제 명함 내용은 이 공개 저장소가 아니라 사용자의 드라이브 번들에만 둡니다.
 
 ## Google Drive 자동 동기화
 
@@ -66,7 +67,7 @@ js/graph.js         Canvas 2D 3D 구면 그래프 — 회전·원근 투영 (의
 js/data.js          소스 정의·이름 통일, Keep/텍스트 파서, 데이터 기반 불용어 정리
 js/topics.js        주제(성단) 사전 20종 + 한국어 키워드 정제기
 js/store.js         IndexedDB 저장소 (localStorage 폴백)
-data/sample.json    익명 샘플 30건
+data/sample.json    익명 샘플 32건 (문서·명함 포함)
 icons/              홈 화면 아이콘 (apple-touch-icon 180 · 192 · 512 · favicon 32 · icon.svg 원본)
 manifest.json       PWA 매니페스트 (standalone)
 test/               로컬 렌더·상호작용 점검 스크립트 (Playwright)
@@ -81,7 +82,7 @@ test/               로컬 렌더·상호작용 점검 스크립트 (Playwright)
   - 주제를 늘리거나 낱말을 보태려면 `TOPICS` 표만 고치면 됩니다.
 - **키워드는 그래프 라벨로 쓰지 않습니다.** 검색·상세 패널·탐색 카드에만 쓰고, 조사·어미·대명사·회담체 조각은 `cleanKo`/`STOP`/`ENDINGS`에서 걸러냅니다.
 - 전체의 25% 넘게 등장하거나 8개 이상 성단에 퍼진 키워드는 데이터 기반 불용어로 자동 제외됩니다(`pruneKeywords`).
-- 소스 이름은 `hemory` / `clovanote` / `doc` / `memo`로 통일합니다. 번들에 `clova`로 적혀 있어도 앱이 `clovanote`로 읽습니다(범례 건수 누락 방지).
+- 소스 이름은 `hemory` / `clovanote` / `keep` / `doc` / `card` / `memo`로 통일합니다. 번들에 `clova`로 적혀 있어도 앱이 `clovanote`로, `business_card`·`contact`·`명함`으로 적혀 있어도 `card`로 읽습니다(범례 건수 누락 방지).
 
 ## 로컬에서 확인
 

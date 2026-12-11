@@ -1,7 +1,8 @@
-import { buildGraph, createGraph } from './graph.js?v=7';
-import { SOURCES, srcLabel, srcColor, normalizeItem, parseFile, parseText, parseBundle, extractKeywords, stats, sourceCounts, topicCounts, topicColor, pruneKeywords, FALLBACK_TOPIC } from './data.js?v=7';
-import { store } from './store.js?v=7';
-import { drive } from './drive-sync.js?v=7';
+import { buildGraph, createGraph } from './graph.js?v=8';
+import { SOURCES, srcLabel, srcColor, normalizeItem, parseFile, parseText, parseBundle, extractKeywords, stats, sourceCounts, topicCounts, topicColor, pruneKeywords, FALLBACK_TOPIC } from './data.js?v=8';
+import { store } from './store.js?v=8';
+import { drive } from './drive-sync.js?v=8';
+import { sanitizeMemos, emptyMemos, mergeMemos, overlayItems, memoRecord, diffPatch, stampAfter, fileKind, sizeText, tooBig, cleanKeywords, MAX_ATTACH_FILES, MAX_ATTACH_TOTAL } from './memos.js?v=8';
 
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -15,6 +16,16 @@ let panelNode = null;
 let focusLock = false;
 let labelMode = 'browse';    // browse(살펴보기) | pick(골라 보기)
 
+/* 사용자 편집·첨부 오버레이 (second_brain_memos.json) */
+let memos = emptyMemos();
+let memosDirty = false;
+let editTarget = null;
+let editAttach = [];          // 편집 모달의 지금 첨부 목록
+let editRemoved = [];         // 이번에 연결 해제한 첨부 id
+let editFiles = [];           // 다시 시도할 파일
+let quickFiles = [];
+let busy = false;
+
 const el = {
   canvas: $('#graph'), legend: $('#legend'), chips: $('#chips'), stage: $('#stage'),
   totalCount: $('#totalCount'), legendBtn: $('#btnLegend'), searchBtn: $('#btnSearch'), graphMode: $('#graphMode'),
@@ -24,13 +35,18 @@ const el = {
   exploreList: $('#exploreList'), topicCloud: $('#topicCloud'), allCount: $('#allCount'),
   dataChip: $('#dataChip'), storeInfo: $('#storeInfo'),
   driveBtn: $('#btnDrive'), driveLabel: $('#driveLabel'), driveDot: $('#driveDot'),
-  driveInfo: $('#driveInfo'), driveErr: $('#driveErr'), driveSync: $('#btnDriveSync'), driveOff: $('#btnDriveOff')
+  driveInfo: $('#driveInfo'), driveErr: $('#driveErr'), driveSync: $('#btnDriveSync'), driveOff: $('#btnDriveOff'),
+  modalTabs: $('#modalTabs'), modalTitle: $('#modalTitle')
 };
 
 /* ───────────── 데이터 ───────────── */
 async function boot() {
   await store.ready();
+  try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch {}
   const saved = await store.all();
+  const savedMemos = await store.getMeta('memos');
+  if (savedMemos) memos = sanitizeMemos(savedMemos);
+  memosDirty = !!(await store.getMeta('memosDirty'));
   if (saved.length) { items = saved; mode = 'local'; }
   else {
     try {
@@ -71,11 +87,12 @@ function build() {
   graph.setLabelMode(labelMode);
   graph.settle(items.length > 220 ? 160 : 280);
   // 캔버스 크기가 잡힌 뒤에 화면에 꽉 차게 (fit을 너무 일찍 부르면 크기를 몰라 축소된다)
-  setTimeout(() => { if (graph) graph.fit(52); }, 120);
-  window.__sb = { graph, get items() { return items; }, get mode() { return mode; } };
+  if (!pendingView) setTimeout(() => { if (graph) graph.fit(52); }, 120);
+  window.__sb = { graph, get items() { return items; }, get mode() { return mode; }, get memos() { return memos; } };
 }
 
 const LAYOUT_V = 4;
+let pendingView = null;
 const saveLayout = () => { if (graph) store.setMeta('layout', { v: LAYOUT_V, pos: graph.positions() }); };
 
 /* ───────────── 렌더 ───────────── */
@@ -201,6 +218,13 @@ function initDrive() {
   drive.init();
   renderDrive();
   if (!drive.connected) return;
+  if (drive.scopeStale) {
+    // 자동 동기화에서 동의 팝업을 띄우면 차단된다 — 사용자가 배지를 눌렀을 때 한 번만
+    driveUI.state = 'err';
+    driveUI.error = '파일 첨부·메모 수정을 위해 Drive 권한을 한 번 더 승인해 주세요.';
+    renderDrive();
+    return;
+  }
   syncDrive({ silent: true });
 }
 
@@ -227,7 +251,9 @@ function renderDrive() {
     el.driveInfo.innerHTML = `Google Drive 연결됨${drive.email ? ` · ${esc(drive.email)}` : ''}`
       + `<br>${when} 확인 · 드라이브 번들 ${gen}${driveUI.note ? ' · ' + esc(driveUI.note) : ''}`;
   } else if (st === 'err') {
-    el.driveInfo.innerHTML = '드라이브를 확인하지 못했습니다. 아래 버튼으로 다시 연결하면 이어집니다.';
+    el.driveInfo.innerHTML = drive.scopeStale
+      ? '파일 첨부·메모 수정을 위해 <b>Drive 연결</b>을 한 번 더 눌러 권한을 승인해 주세요.'
+      : '드라이브를 확인하지 못했습니다. 아래 버튼으로 다시 연결하면 이어집니다.';
   } else if (st === 'busy') {
     el.driveInfo.innerHTML = driveUI.note ? esc(driveUI.note) : 'Google Drive에서 새 번들을 확인하는 중입니다.';
   } else {
@@ -242,11 +268,15 @@ async function syncDrive({ silent = false, manual = false } = {}) {
   driveUI.state = 'busy'; driveUI.error = ''; driveUI.note = ''; renderDrive();
   try {
     const r = await drive.sync();
-    if (r.updated) {
-      const added = await applyDriveBundle(r);
+    // 기기 두 대의 오버레이를 합치고, 로컬이 더 새로우면 드라이브에도 올린다
+    const merged = mergeMemos(r.memos, memos);
+    const localNewer = merged.changed || memosDirty;
+    if (r.updated || localNewer) {
+      const added = await applyDriveBundle(r, merged.state);
       drive.commit(r, r.items.map(it => String(it.id || '')).filter(Boolean));
       driveUI.state = 'on'; driveUI.note = '';
       renderDrive();
+      if (localNewer) await pushMemos({ quiet: true });
       if (!silent || added) toast(added ? `Drive에서 ${added}건 반영했습니다` : 'Drive 번들을 최신으로 맞췄습니다');
     } else {
       drive.commit(r, r.prevIds);
@@ -254,6 +284,7 @@ async function syncDrive({ silent = false, manual = false } = {}) {
       renderDrive();
       if (manual) toast('이미 최신입니다');
     }
+    if (r.memosError) driveUI.note = '메모 파일을 읽지 못했습니다';
   } catch (e) {
     handleDriveError(e, { silent, manual });
   } finally {
@@ -261,25 +292,82 @@ async function syncDrive({ silent = false, manual = false } = {}) {
   }
 }
 
-async function applyDriveBundle(r) {
-  const incoming = parseBundle(r.items);
+async function applyDriveBundle(r, memoState) {
+  memos = sanitizeMemos(memoState || memos);
+  await store.setMeta('memos', memos);
+  const incoming = overlayItems(parseBundle(r.items), memos);
   if (!incoming.length) return 0;
   if (mode === 'sample') { await store.clear(); mode = 'local'; items = []; }
   const before = new Set(items.map(i => i.id));
+  const current = new Set(r.items.map(it => String(it.id)));
+  const prev = new Set((r.prevIds || []).map(String));
+  const dead = new Set(memos.items.filter(x => x.deleted).map(x => x.id));
+
+  // 번들이 관리하는 항목(지난번·이번 번들·삭제 표시)은 로컬 사본을 버리고 들어오는 것으로 다시 만든다
+  const map = new Map();
+  items.forEach(it => {
+    const id = String(it.id);
+    if (current.has(id) || prev.has(id) || dead.has(id)) return;
+    map.set(it.id, it);
+  });
   await store.put(incoming);
-  const map = new Map(items.map(i => [i.id, i]));
   let added = 0;
   incoming.forEach(it => { if (!before.has(it.id)) added++; map.set(it.id, it); });
+
   // 지난번에 드라이브가 준 항목 중 이번 번들에서 빠진 것은 정리한다(내가 만든 메모는 그대로)
-  const keep = new Set(incoming.map(i => i.id));
-  for (const id of r.prevIds) {
+  const keep = new Set(incoming.map(i => String(i.id)));
+  for (const id of prev) {
+    if (current.has(id)) continue;
     if (keep.has(id)) continue;
     await store.remove(id); map.delete(id);
   }
+  // 사용자가 삭제한 메모는 이 브라우저 저장소에서도 지운다
+  for (const id of dead) { await store.remove(id); map.delete(id); }
+
   items = [...map.values()];
   pruneKeywords(items);
-  closePanel(); build(); renderAll();
+  closePanel(); rebuild();
   return added;
+}
+
+/* ── 사용자 편집 오버레이 저장 ── */
+async function persistMemos() {
+  memos.updatedAt = stampAfter(memos.updatedAt);
+  await store.setMeta('memos', memos);
+  memosDirty = true;
+  await store.setMeta('memosDirty', true);
+  if (!drive.connected || drive.scopeStale) return { pushed: false, reason: 'drive' };
+  try {
+    await pushMemos({ quiet: true });
+    return { pushed: true };
+  } catch (e) {
+    return { pushed: false, reason: 'error', error: e };
+  }
+}
+
+async function pushMemos({ quiet = true } = {}) {
+  if (!drive.connected || drive.scopeStale) return;
+  if (!memos.items.length && !memosDirty) return;
+  try {
+    const r = await drive.writeMemos(memos);
+    if (r && r.state) memos = sanitizeMemos(r.state);
+    memosDirty = false;
+    await store.setMeta('memos', memos);
+    await store.setMeta('memosDirty', false);
+    if (!quiet) toast('드라이브에 저장했습니다');
+  } catch (e) {
+    memosDirty = true;
+    await store.setMeta('memosDirty', true);
+    if (!quiet) toast('드라이브에 저장하지 못했습니다 · 로컬에 남겼습니다');
+    throw e;
+  }
+}
+
+/* 오버레이 한 건 갱신 */
+function upsertMemo(rec) {
+  const i = memos.items.findIndex(x => x.id === rec.id);
+  if (i >= 0) memos.items[i] = rec; else memos.items.push(rec);
+  memos.updatedAt = stampAfter(memos.updatedAt);
 }
 
 async function connectDrive() {
@@ -371,6 +459,274 @@ function applyFilter() {
 
 const hay = it => [it.title, it.summary, (it.keywords || []).join(' '), it.path].join(' ').toLowerCase();
 
+/* ───────────── 첨부 파일 표시 ───────────── */
+const ICON_TEXT = { pdf: 'PDF', image: 'IMG', doc: 'DOC', sheet: 'XLS', text: 'TXT', file: 'FILE' };
+function attachmentsHtml(atts) {
+  const list = Array.isArray(atts) ? atts : [];
+  if (!list.length) return '';
+  const rows = list.map(a => {
+    const kind = fileKind(a);
+    const size = sizeText(a.size);
+    return `<button class="p-file" data-url="${esc(a.webViewLink || '')}" data-name="${esc(a.name)}" ${a.webViewLink ? '' : 'disabled'}>
+        <span class="file-ico" data-kind="${kind}">${ICON_TEXT[kind] || 'FILE'}</span>
+        <span class="file-name">${esc(a.name)}</span>
+        <span class="file-size">${esc(size)}</span>
+      </button>`;
+  }).join('');
+  return `<div class="p-sec"><h4>첨부 파일 <span class="p-count">${list.length}</span></h4><div class="p-files">${rows}</div></div>`;
+}
+function bindAttachmentLinks(root) {
+  root.querySelectorAll('[data-url]').forEach(b => {
+    b.onclick = () => {
+      const url = b.dataset.url;
+      if (!url) return toast('열 수 있는 링크가 없습니다');
+      if (!/^https?:\/\//i.test(url)) return toast('열 수 없는 링크입니다');
+      if (!navigator.onLine) return toast('오프라인에서는 Drive 첨부를 열 수 없습니다');
+      window.open(url, '_blank', 'noopener,noreferrer');
+    };
+  });
+}
+
+/* 그래프를 다시 만들되 보던 회전·줌과 열린 메모를 되돌린다 */
+function rebuild({ openId = null } = {}) {
+  const v = graph ? graph.view : null;
+  el.panel.hidden = true; el.panelScrim.hidden = true; el.stage.classList.remove('panel-open'); panelNode = null;
+  pendingView = v;
+  build();
+  if (v && graph) graph.setView(v);
+  pendingView = null;
+  renderAll();
+  if (openId) {
+    const n = graph && graph.node(openId);
+    if (n) { panelNode = n; openPanel(n); }
+  }
+}
+
+/* ───────────── 첨부 업로드 ───────────── */
+/* 선택한 파일을 검사해 쓸 수 있는 것만 남긴다 (0바이트·50MB 초과·개수·합계 초과) */
+function pickFiles(list, current, { max = MAX_ATTACH_FILES } = {}) {
+  const out = [...current];
+  const dropped = [];
+  for (const f of list) {
+    if (!f) continue;
+    if (!f.size) { dropped.push(`${f.name} (빈 파일)`); continue; }
+    if (tooBig(f)) { dropped.push(`${f.name} (50MB 초과)`); continue; }
+    if (out.some(x => x.name === f.name && x.size === f.size)) { dropped.push(`${f.name} (이미 선택됨)`); continue; }
+    if (out.length >= max) { dropped.push(`${f.name} (${max}개 초과)`); continue; }
+    const total = out.reduce((n, x) => n + (Number(x.size) || 0), 0) + f.size;
+    if (total > MAX_ATTACH_TOTAL) { dropped.push(`${f.name} (합계 120MB 초과)`); continue; }
+    out.push(f);
+  }
+  if (dropped.length) toast(`제외: ${dropped.slice(0, 3).join(', ')}${dropped.length > 3 ? ' 외' : ''}`);
+  return out;
+}
+
+/* 올리는 중 상태를 모달 안 한 줄로 보여 준다 (aria-live) */
+function uploadReporter(elId, total) {
+  const box = document.getElementById(elId);
+  let done = 0;
+  return (f, st, n, t) => {
+    if (!box) return;
+    if (st === 'done') done++;
+    const pct = st === 'progress' ? ` ${Math.round((Number(n) / Math.max(Number(t) || 0, 1)) * 100)}%` : '';
+    box.hidden = false;
+    box.textContent = st === 'uploading' ? `올리는 중 ${Math.min(done + 1, total)}/${total} · ${f.name}`
+      : st === 'progress' ? `올리는 중 ${Math.min(done + 1, total)}/${total} · ${f.name}${pct}`
+        : st === 'failed' ? `올리지 못했습니다 · ${f.name}`
+          : `올렸습니다 ${done}/${total}`;
+  };
+}
+function clearStatus(elId) { const b = document.getElementById(elId); if (b) { b.hidden = true; b.textContent = ''; } }
+
+function renderQuickFiles() {
+  const box = $('#mFileList');
+  if (!box) return;
+  box.innerHTML = quickFiles.map(f => `
+      <div class="file-item">
+        <span class="file-ico" data-kind="${fileKind(f)}">${ICON_TEXT[fileKind(f)] || 'FILE'}</span>
+        <span class="file-name">${esc(f.name)}</span>
+        <span class="file-size">${esc(sizeText(f.size))}</span>
+        <button class="file-x" data-qdrop="${esc(f.name)}" aria-label="${esc(f.name)} 빼기">✕</button>
+      </div>`).join('');
+  box.querySelectorAll('[data-qdrop]').forEach(b => b.onclick = () => {
+    quickFiles = quickFiles.filter(f => f.name !== b.dataset.qdrop);
+    renderQuickFiles();
+  });
+  const meta = $('#mFileCount');
+  if (meta) meta.textContent = quickFiles.length ? `${quickFiles.length}개 선택됨` : '';
+}
+
+/* 파일들을 차례로 올린다. 하나가 실패해도 나머지는 계속. */
+async function uploadBatch(files, onStatus) {
+  const ok = [], failed = [];
+  for (const f of files) {
+    if (onStatus) onStatus(f, 'uploading', 0, f.size);
+    try {
+      const meta = await drive.uploadFile(f, {
+        onProgress: (n, t) => onStatus && onStatus(f, 'progress', n, t)
+      });
+      ok.push(meta);
+      if (onStatus) onStatus(f, 'done', f.size, f.size);
+    } catch (e) {
+      failed.push({ file: f, error: e });
+      if (onStatus) onStatus(f, 'failed');
+    }
+  }
+  return { ok, failed };
+}
+
+/* ───────────── 메모 수정 ───────────── */
+function editDirty() {
+  if (editTarget == null) return false;
+  const it = items.find(i => i.id === editTarget);
+  if (!it) return false;
+  const now = JSON.stringify([$('#eTitle').value, $('#eSummary').value, $('#eBody').value, $('#eKeywords').value, editAttach.map(a => a.id)]);
+  return now !== editSnapshot;
+}
+let editSnapshot = '';
+
+function openEdit(id) {
+  const it = items.find(i => i.id === id);
+  if (!it) return toast('메모를 찾지 못했습니다');
+  if (mode === 'sample') return toast('샘플에서는 수정할 수 없습니다 · Drive를 연결하거나 내보낸 파일을 가져오세요');
+  editTarget = id;
+  editAttach = [...(it.attachments || [])];
+  editRemoved = [];
+  editFiles = [];
+  $('#eTitle').value = it.title || '';
+  $('#eSummary').value = it.summary || '';
+  $('#eBody').value = it.body || '';
+  $('#eKeywords').value = (it.keywords || []).join(', ');
+  renderEditFiles();
+  clearStatus('eStatus');
+  editSnapshot = JSON.stringify([$('#eTitle').value, $('#eSummary').value, $('#eBody').value, $('#eKeywords').value, editAttach.map(a => a.id)]);
+  el.modal.hidden = false;
+  setModalPane('edit');
+  setTimeout(() => $('#eTitle').focus(), 40);
+}
+
+function renderEditFiles() {
+  const box = $('#eAttachList');
+  const rows = editAttach.map(a => `
+      <div class="file-item" data-att="${esc(a.id)}">
+        <span class="file-ico" data-kind="${fileKind(a)}">${ICON_TEXT[fileKind(a)] || 'FILE'}</span>
+        <span class="file-name">${esc(a.name)}</span>
+        <span class="file-size">${esc(sizeText(a.size))}</span>
+        <button class="file-x" data-drop="${esc(a.id)}" aria-label="${esc(a.name)} 연결 해제" title="메모에서만 해제 · Drive 원본은 그대로">✕</button>
+      </div>`).join('');
+  const tries = editFiles.map(f => `
+      <div class="file-item" data-try="1">
+        <span class="file-ico" data-kind="${fileKind(f)}">${ICON_TEXT[fileKind(f)] || 'FILE'}</span>
+        <span class="file-name">${esc(f.name)}</span>
+        <span class="file-size">${esc(sizeText(f.size))} · 다시 시도</span>
+        <button class="file-x" data-untry="${esc(f.name)}" aria-label="${esc(f.name)} 빼기">✕</button>
+      </div>`).join('');
+  box.innerHTML = rows + tries || '<span class="muted small">아직 첨부한 파일이 없습니다.</span>';
+  box.querySelectorAll('[data-drop]').forEach(b => b.onclick = () => {
+    const id = b.dataset.drop;
+    editAttach = editAttach.filter(a => a.id !== id);
+    editRemoved.push(id);
+    renderEditFiles();
+  });
+  box.querySelectorAll('[data-untry]').forEach(b => b.onclick = () => {
+    editFiles = editFiles.filter(f => f.name !== b.dataset.untry);
+    renderEditFiles();
+  });
+  $('#eAttachMeta').textContent = editAttach.length ? `${editAttach.length}개` : '';
+  const hint = $('#eDriveHint');
+  if (!drive.connected) {
+    hint.textContent = 'Drive를 연결하면 파일을 첨부할 수 있습니다. 지금 저장하면 글자만 이 브라우저에 저장됩니다.';
+    hint.hidden = false;
+  } else if (drive.scopeStale) {
+    hint.textContent = '파일 첨부는 Drive 권한을 한 번 더 승인한 뒤에 됩니다.';
+    hint.hidden = false;
+  } else hint.hidden = true;
+}
+
+async function saveEdit() {
+  const it = items.find(i => i.id === editTarget);
+  if (!it || busy) return;
+  const form = {
+    title: $('#eTitle').value.trim(),
+    summary: $('#eSummary').value.trim(),
+    body: $('#eBody').value.trim(),
+    keywords: $('#eKeywords').value.split(',').map(s => s.trim()).filter(Boolean)
+  };
+  if (!form.title && !form.body && !form.summary) return toast('제목이나 내용을 적어 주세요');
+
+  let failed = [];
+  let attach = [...editAttach];
+  if (editFiles.length) {
+    if (!drive.connected || drive.scopeStale) return toast('파일 첨부는 Drive 연결 후 가능합니다');
+    busy = true; setEditBusy(true, '파일 올리는 중');
+    const r = await uploadBatch(editFiles, uploadReporter('eStatus', editFiles.length));
+    attach = [...attach, ...r.ok];
+    failed = r.failed.map(x => x.file);
+    busy = false;
+    editAttach = attach;
+    editFiles = failed;
+    renderEditFiles();
+    if (failed.length) {
+      toast(`${failed.length}개 파일을 올리지 못했습니다 · 다시 시도해 주세요`);
+      setEditBusy(false);
+      return;
+    }
+    setEditBusy(false);
+  }
+  clearStatus('eStatus');
+
+  const patch = diffPatch(it, form);
+  const attChanged = JSON.stringify(attach.map(a => a.id)) !== JSON.stringify((it.attachments || []).map(a => a.id));
+  if (!Object.keys(patch).length && !attChanged) { toast('바뀐 내용이 없습니다'); closeModal(); return; }
+
+  const next = normalizeItem({ ...it, title: form.title, summary: form.summary, body: form.body }, it.source);
+  next.keywords = cleanKeywords(form.keywords.length ? form.keywords : (it.keywords || []));
+  if (!next.keywords.length) next.keywords = it.keywords || [];
+  next.date = it.date; next.time = it.time;
+  next.attachments = attach;
+  next.edited = true;
+
+  const prev = memoRecord(memos, it.id);
+  upsertMemo({
+    ...(prev || {}),
+    id: it.id,
+    origin: prev ? prev.origin : (String(it.id).startsWith('memo-') ? 'quick' : 'bundle'),
+    patch: { ...((prev && prev.patch) || {}), ...patch },
+    attachments: attach,
+    removedIds: [...new Set([...((prev && prev.removedIds) || []), ...editRemoved])],
+    source: it.source,
+    kind: it.kind,
+    date: it.date,
+    time: it.time,
+    deleted: false,
+    createdAt: (prev && prev.createdAt) || it.importedAt || new Date().toISOString(),
+    updatedAt: stampAfter((prev && prev.updatedAt) || '')
+  });
+
+  await store.put([next]);
+  items = items.map(i => (i.id === it.id ? next : i));
+  const saved = await persistMemos();
+  closeModal({ force: true });
+  // 제목·첨부만 고쳤고 성단이 그대로면 그래프를 다시 만들지 않고 그 별만 갱신한다
+  const node = graph && graph.node(it.id);
+  const light = node && node.cluster === next.cluster && !patch.body && !patch.summary && !patch.keywords;
+  if (light) {
+    node.data = next; node.label = next.title;
+    renderAll();
+    panelNode = node; openPanel(node);
+  } else {
+    rebuild({ openId: it.id });
+  }
+  toast(saved.pushed ? '수정해서 드라이브에 저장했습니다'
+    : drive.connected && !drive.scopeStale ? '수정했습니다 · 드라이브 저장은 나중에 다시 시도합니다'
+      : '수정했습니다 · 이 브라우저에 저장됨');
+}
+
+function setEditBusy(on, label) {
+  $('#btnEditSave').disabled = on;
+  $('#btnEditSave').textContent = on ? (label || '저장 중') : '저장';
+}
+
 /* ───────────── 패널 ───────────── */
 function openPanel(node) {
   if (!node) return closePanel();
@@ -390,11 +746,12 @@ function openPanel(node) {
     const meta = [fmtDateTime(it), it.duration ? dur(it.duration) : '', it.speakers ? `화자 ${it.speakers}` : '',
       it.decisions ? `결정 ${it.decisions}` : '', it.actions ? `액션 ${it.actions}` : ''].filter(Boolean);
     el.panelBody.innerHTML = `
-      <div class="p-src"><i style="background:${srcColor(it.source)}"></i>${esc(srcLabel(it.source))} · ${esc(it.kind || 'memo')}</div>
+      <div class="p-src"><i style="background:${srcColor(it.source)}"></i>${esc(srcLabel(it.source))} · ${esc(it.kind || 'memo')}${it.edited ? ' · 수정됨' : ''}</div>
       <h2>${esc(it.title || '제목 없음')}</h2>
       <div class="p-meta">${meta.map(m => `<span>${esc(m)}</span>`).join('')}</div>
       ${it.summary ? `<p class="p-sum">${esc(it.summary)}</p>` : ''}
       ${(it.bullets || []).length ? `<ul class="p-bullets">${it.bullets.map(b => `<li>${esc(b)}</li>`).join('')}</ul>` : ''}
+      ${attachmentsHtml(it.attachments)}
       ${((it.topics || []).length || (it.keywords || []).length) ? `<div class="p-sec"><h4>주제</h4><div class="p-kw">
         ${(it.topics || []).map(t => `<button class="t" data-kw="${esc(t)}" style="border-color:${topicColor(t)}66">${esc(t)}</button>`).join('')}
         ${(it.keywords || []).map(k => `<button data-kw="${esc(k)}">${esc(k)}</button>`).join('')}</div></div>` : ''}
@@ -402,6 +759,7 @@ function openPanel(node) {
         ${rel.slice(0, 8).map(n => `<button data-id="${esc(n.id)}">${esc(n.label)}<span>${esc(srcLabel(n.source))} · ${shortDate(n.data?.date)}</span></button>`).join('') || '<span class="muted small">아직 연결이 없습니다.</span>'}
       </div></div>
       <div class="p-foot">
+        <button class="btn" data-act="edit">수정 · 파일 첨부</button>
         <button class="btn" data-act="focus">그래프에서 보기</button>
         ${it.body ? '<button class="btn" data-act="body">본문 보기</button>' : ''}
         <button class="btn danger" data-act="del">삭제</button>
@@ -409,12 +767,15 @@ function openPanel(node) {
   }
   el.panelBody.querySelectorAll('[data-id]').forEach(b => b.onclick = () => focusItem(b.dataset.id));
   el.panelBody.querySelectorAll('[data-kw]').forEach(b => b.onclick = () => showHub(b.dataset.kw));
+  bindAttachmentLinks(el.panelBody);
   const f = el.panelBody.querySelector('[data-act="focus"]');
   if (f) f.onclick = () => { go('graph'); graph.focus(node.id); };
   const bd = el.panelBody.querySelector('[data-act="body"]');
   if (bd) bd.onclick = () => alert(items.find(i => i.id === node.id)?.body || '');
   const del = el.panelBody.querySelector('[data-act="del"]');
   if (del) del.onclick = () => removeItem(node.id);
+  const ed = el.panelBody.querySelector('[data-act="edit"]');
+  if (ed) ed.onclick = () => openEdit(node.id);
   el.panel.hidden = false;
   el.panelScrim.hidden = window.innerWidth > 860;
   el.stage.classList.add('panel-open');
@@ -444,7 +805,16 @@ async function removeItem(id) {
   if (mode === 'sample') { toast('샘플에서는 삭제할 수 없습니다'); return; }
   await store.remove(id);
   items = items.filter(i => i.id !== id);
-  closePanel(); build(); renderAll();
+  const prev = memoRecord(memos, id);
+  upsertMemo({
+    ...(prev || {}),
+    id,
+    origin: prev ? prev.origin : (String(id).startsWith('memo-') ? 'quick' : 'bundle'),
+    deleted: true,
+    updatedAt: stampAfter((prev && prev.updatedAt) || '')
+  });
+  await persistMemos();
+  closePanel(); rebuild();
   toast('삭제했습니다');
 }
 
@@ -473,11 +843,18 @@ async function handleFiles(files) {
 }
 
 function openModal(pane = 'import') { el.modal.hidden = false; setModalPane(pane); }
-function closeModal() { el.modal.hidden = true; }
+function closeModal({ force = false } = {}) {
+  if (!force && !el.modal.hidden && editTarget && editDirty()) {
+    if (!confirm('저장하지 않은 변경이 있습니다. 닫을까요?')) return;
+  }
+  el.modal.hidden = true;
+  if (editTarget) { editTarget = null; editFiles = []; editAttach = []; editRemoved = []; }
+}
 function setModalPane(pane) {
   $$('#modalTabs button').forEach(b => b.classList.toggle('on', b.dataset.m === pane));
   $$('.modal-pane').forEach(p => p.classList.toggle('on', p.id === 'pane-' + pane));
-  $('#modalTitle').textContent = pane === 'memo' ? '빠른 메모' : '가져오기';
+  el.modalTabs.hidden = pane === 'edit';
+  el.modalTitle.textContent = pane === 'memo' ? '빠른 메모' : pane === 'edit' ? '메모 수정' : '가져오기';
 }
 
 function download(name, text, type = 'application/json') {
@@ -531,11 +908,27 @@ function wire() {
     if (Date.now() - drive.lastSyncAt < AUTO_SYNC_MS) return;
     syncDrive({ silent: true });
   });
-  $('#btnMemo').onclick = () => openModal('memo');
+  $('#btnMemo').onclick = () => {
+    quickFiles = []; renderQuickFiles(); clearStatus('mStatus');
+    openModal('memo');
+    setTimeout(() => $('#mTitle').focus(), 40);
+  };
   $('#panelClose').onclick = () => closePanel();
   el.panelScrim.onclick = () => closePanel();
-  $('#modalClose').onclick = closeModal;
+  $('#modalClose').onclick = () => closeModal();
   el.modal.onclick = e => { if (e.target === el.modal) closeModal(); };
+  $('#btnEditSave').onclick = () => saveEdit();
+  $('#btnEditCancel').onclick = () => closeModal();
+  $('#mFiles').onchange = e => {
+    quickFiles = pickFiles([...e.target.files], quickFiles);
+    renderQuickFiles();
+    e.target.value = '';
+  };
+  $('#eFiles').onchange = e => {
+    editFiles = pickFiles([...e.target.files], editFiles);
+    renderEditFiles();
+    e.target.value = '';
+  };
   $$('#modalTabs button').forEach(b => b.onclick = () => setModalPane(b.dataset.m));
 
   $('#file').onchange = e => handleFiles([...e.target.files]);
@@ -558,24 +951,72 @@ function wire() {
   };
 
   $('#btnSaveMemo').onclick = async () => {
+    if (busy) return;
     const title = $('#mTitle').value.trim();
     const body = $('#mBody').value.trim();
     const tags = $('#mTags').value.split(',').map(s => s.trim()).filter(Boolean);
     if (!title && !body) return toast('제목이나 내용을 적어 주세요');
+
+    let atts = [];
+    if (quickFiles.length) {
+      if (!drive.connected || drive.scopeStale) {
+        if (!confirm(`Drive가 연결되어 있지 않습니다.\n선택한 파일 ${quickFiles.length}개는 첨부하지 않고 글자만 저장할까요?`)) return;
+        quickFiles = [];
+        renderQuickFiles();
+      } else {
+        busy = true;
+        const btn = $('#btnSaveMemo'); btn.disabled = true; btn.textContent = '올리는 중';
+        const r = await uploadBatch(quickFiles, uploadReporter('mStatus', quickFiles.length));
+        busy = false; btn.disabled = false; btn.textContent = '저장';
+        atts = r.ok;
+        if (r.failed.length) {
+          quickFiles = r.failed.map(x => x.file);
+          renderQuickFiles();
+          toast(`${r.failed.length}개 파일을 올리지 못했습니다 · 다시 시도해 주세요`);
+          return;
+        }
+        quickFiles = [];
+      }
+    }
+    clearStatus('mStatus');
+
     const now = new Date();
+    const id = 'memo-' + now.getTime().toString(36);
+    const keywords = [...new Set([...tags, ...extractKeywords(body)])].slice(0, 8);
     const it = normalizeItem({
-      id: 'memo-' + now.getTime().toString(36),
-      source: 'memo', kind: 'memo',
+      id, source: 'memo', kind: 'memo',
       title: title || body.slice(0, 40),
       summary: body.slice(0, 400), body,
       date: now.toISOString().slice(0, 10),
       time: now.toTimeString().slice(0, 5),
-      keywords: [...new Set([...tags, ...extractKeywords(body)])].slice(0, 8)
+      keywords
     }, 'memo');
-    await addItems([it]);
+    it.keywords = keywords;
+    it.attachments = atts;
+    it.edited = true;
+
+    if (mode === 'sample') { await store.clear(); mode = 'local'; items = []; }
+    await store.put([it]);
+    const map = new Map(items.map(i => [i.id, i]));
+    map.set(it.id, it);
+    items = [...map.values()];
+    pruneKeywords(items);
+    upsertMemo({
+      id, origin: 'quick',
+      patch: { title: it.title, summary: it.summary, body, keywords },
+      attachments: atts, removedIds: [],
+      source: 'memo', kind: 'memo', date: it.date, time: it.time,
+      deleted: false, createdAt: now.toISOString(), updatedAt: stampAfter('')
+    });
+    const saved = await persistMemos();
     $('#mTitle').value = ''; $('#mBody').value = ''; $('#mTags').value = '';
-    closeModal();
-    graph?.focus(it.id, 1.4);
+    renderQuickFiles();
+    closeModal({ force: true });
+    rebuild({ openId: it.id });
+    setTimeout(() => graph?.focus(it.id, 1.4), 80);
+    toast(saved.pushed
+      ? (atts.length ? `첨부 ${atts.length}개와 함께 드라이브에 저장했습니다` : '메모를 드라이브에 저장했습니다')
+      : (drive.connected && !drive.scopeStale ? '저장했습니다 · 드라이브 저장은 나중에 다시 시도합니다' : '이 브라우저에 저장했습니다'));
   };
 
   $('#btnExport').onclick = () => {

@@ -14,7 +14,7 @@
 <meta name="color-scheme" content="dark">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Second Brain">
-<link rel="stylesheet" href="styles.css?v=7">
+<link rel="stylesheet" href="styles.css?v=8">
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body>
@@ -186,12 +186,46 @@
         <input id="mTags" class="input" placeholder="태그 (쉼표로 구분)">
         <button class="btn solid" id="btnSaveMemo">저장</button>
       </div>
+      <div class="file-row">
+        <label class="btn file-pick" for="mFiles">파일 첨부</label>
+        <input id="mFiles" type="file" multiple accept=".pdf,image/*,.txt,.md,.doc,.docx,.xls,.xlsx,.csv,.hwp,.hwpx,.heic,.heif" hidden>
+        <span id="mFileCount" class="muted small"></span>
+      </div>
+      <div id="mFileList" class="file-list" aria-live="polite"></div>
+      <p class="muted small file-status" id="mStatus" aria-live="polite" hidden></p>
+      <p class="muted small">PDF·이미지·문서 등을 붙일 수 있습니다(파일당 50MB, 메모당 120MB). Drive를 연결하면 폰과 맥에 함께 저장됩니다.</p>
+    </div>
+
+    <div class="modal-pane" id="pane-edit">
+      <div class="edit-fields">
+        <input id="eTitle" class="input" placeholder="제목">
+        <textarea id="eSummary" rows="2" placeholder="요약"></textarea>
+        <textarea id="eBody" rows="7" placeholder="본문"></textarea>
+        <input id="eKeywords" class="input" placeholder="키워드 (쉼표로 구분)">
+      </div>
+      <div class="edit-files">
+        <div class="edit-files-head">
+          <h4>첨부 파일</h4><span id="eAttachMeta" class="muted small"></span>
+        </div>
+        <div id="eAttachList" class="file-list" aria-live="polite"></div>
+        <p class="muted small file-status" id="eStatus" aria-live="polite" hidden></p>
+        <div class="file-row">
+          <label class="btn file-pick" for="eFiles">파일 추가</label>
+          <input id="eFiles" type="file" multiple accept=".pdf,image/*,.txt,.md,.doc,.docx,.xls,.xlsx,.csv,.hwp,.hwpx,.heic,.heif" hidden>
+        </div>
+        <p class="muted small" id="eDriveHint" hidden></p>
+        <p class="muted small">연결 해제는 이 메모에서만 빼고, Drive 원본 파일은 지우지 않습니다.</p>
+      </div>
+      <div class="row modal-foot">
+        <button class="btn" id="btnEditCancel">취소</button>
+        <button class="btn solid" id="btnEditSave">저장</button>
+      </div>
     </div>
   </div>
 </div>
 
 <div id="toast" class="toast" hidden></div>
 
-<script type="module" src="js/app.js?v=7"></script>
+<script type="module" src="js/app.js?v=8"></script>
 </body>
 </html>

@@ -18,7 +18,8 @@ Hemory 녹음, 클로바노트/통화 전사, Google Keep, 드라이브 문서, 
 - **탐색** — 성단 목록(색 점 + 건수), 전체 메모, 가져오기/내보내기/초기화.
 - **가져오기** — 내보낸 번들 JSON, Google Keep Takeout(.json/.html), 클로바노트·텍스트(.txt/.md) 드래그앤드롭, 또는 붙여넣기.
 - **Drive 자동 동기화** — 상단 `Drive 연결`을 한 번 누르면, 이후로는 열 때마다 구글 드라이브의 `second_brain_bundle.json`을 확인해 새 판이면 바로 지도에 반영합니다.
-- **빠른 메모** — 그 자리에서 적고 바로 지도에 붙입니다.
+- **빠른 메모 + 파일 첨부** — 그 자리에서 적고 PDF·이미지·문서(.hwp 포함)를 붙여 드라이브에 함께 보관합니다.
+- **메모 수정 · 파일 연동** — 어떤 메모든 상세 패널에서 제목·요약·본문·키워드를 고치고 첨부를 더하거나 뗄 수 있습니다. 수정과 첨부는 주간 번들이 갱신돼도 지워지지 않습니다.
 - **명함** — 명함에서 옮긴 연락처는 `source: "card"`로 들어와 다른 메모와 같은 그래프·타임라인·검색에 섞이고, 범례·필터의 `명함` 칩으로 모아 봅니다. 현장·회의에서 받은 사람을 그 자리에서 찾아보는 용도입니다. 실제 명함 내용은 이 공개 저장소가 아니라 사용자의 드라이브 번들에만 둡니다.
 
 ## Google Drive 자동 동기화
@@ -30,14 +31,19 @@ Hemory 녹음, 클로바노트/통화 전사, Google Keep, 드라이브 문서, 
 | 드라이브 파일 | 내 드라이브 `SecondBrain/second_brain_bundle.json` (이름 고정) |
 | OAuth 클라이언트 | Hemory와 같은 `personal-mode-app` · `Hemory Web (personal)` |
 | 승인된 출처 | `https://tessios.github.io` (경로 없이 출처 단위 — `/second-brain/`도 포함) |
-| 요청 범위 | `https://www.googleapis.com/auth/drive.readonly` (읽기 전용) |
+| 요청 범위 | `https://www.googleapis.com/auth/drive.readonly` + `https://www.googleapis.com/auth/drive.file` |
 | 토큰 보관 | 이 브라우저 `localStorage`에만 · 서버 전송 없음 |
 
+| 사용자 데이터 | 값 |
+|---|---|
+| 편집·첨부 기록 | 내 드라이브 최상위 `second_brain_memos.json` (이 앱이 만듭니다) |
+| 첨부 파일 | 내 드라이브 `SecondBrain-Attachments` 폴더 (이 앱이 만듭니다) |
+
 - **최초 1회**: 상단 `Drive 연결` → 구글 계정 선택(같은 계정만 인증되는 개인 모드 앱).
+- **권한이 늘었습니다**: 읽기(`drive.readonly`)에 쓰기(`drive.file`, 앱이 만든 파일만)를 더했습니다. 이전에 연결한 기기는 `Drive 연결`을 한 번 더 눌러 새 권한을 승인해야 파일 첨부·수정이 됩니다. 앱은 자동으로 동의 팝업을 띄우지 않습니다(브라우저가 막습니다).
 - **그 뒤로**: 앱을 열 때, 또는 `탐색 → 데이터 → 지금 동기화`를 누를 때 드라이브를 확인합니다.
   액세스 토큰은 1시간짜리라 만료되면 `prompt=none`으로 **조용히** 다시 받습니다(구글에 로그인돼 있으면 화면 없음).
-- **병합 규칙**: 드라이브 번들은 id 기준으로 덮어쓰고, 이 브라우저에서 만든 `빠른 메모`는 그대로 둡니다.
-  지난번에 드라이브가 준 항목이 새 번들에서 빠지면 그 항목만 정리합니다.
+- **병합 규칙**: `second_brain_bundle.json`(정본) 위에 `second_brain_memos.json`(내 수정·첨부)을 id 기준으로 얹습니다. 번들은 금요일마다 통째로 덮어써도 되고, 그때도 수정·첨부는 남습니다. 한 기기에서는 **바뀐 필드만** 패치로 저장하고, 두 기기가 각각 고쳤으면 항목별로 합칩니다 — 본문 수정과 첨부 추가가 서로를 지우지 않고, `연결 해제`는 해제 목록으로 남겨 다시 붙지 않습니다. 지난번에 드라이브가 준 항목이 새 번들에서 빠지면 그 항목만 정리합니다.
 - **연결 해제**: `탐색 → 데이터 → 연결 해제` (브라우저에 저장된 메모는 그대로 남습니다).
 - **번들 갱신**: `second_brain_bundle.json`을 새로 만들어 같은 파일에 덮어쓰면 됩니다.
   ```bash
@@ -52,7 +58,8 @@ Hemory 녹음, 클로바노트/통화 전사, Google Keep, 드라이브 문서, 
 
 - 첫 화면은 익명화된 **샘플 데이터**(`data/sample.json`)입니다.
 - 내 데이터를 넣으면 브라우저 **IndexedDB**(없으면 localStorage)에만 저장되고 서버로 전송되지 않습니다.
-- 서버·데이터베이스가 없습니다. 순수 정적 파일입니다. Drive를 연결할 때 받는 구글 액세스 토큰도 이 브라우저의 `localStorage`에만 남고, 드라이브에서는 **읽기만** 합니다.
+- 서버·데이터베이스가 없습니다. 순수 정적 파일입니다. Drive를 연결할 때 받는 구글 액세스 토큰도 이 브라우저의 `localStorage`에만 남습니다.
+  드라이브에서는 번들을 **읽고**, 내가 만든 `second_brain_memos.json`·`SecondBrain-Attachments` 폴더에만 **씁니다**(`drive.file` 범위). 다른 드라이브 파일은 건드리지 않습니다.
 - `내보내기(JSON)`으로 백업하고, 다른 기기에서는 그 파일을 다시 가져오면 됩니다.
 - 사생활이 있는 기기에서 쓰고, 공용 기기에서는 `모두 지우기`로 비웁니다.
 
@@ -62,7 +69,8 @@ Hemory 녹음, 클로바노트/통화 전사, Google Keep, 드라이브 문서, 
 index.html          화면
 styles.css          딥 코스모스 다크 UI (HUD·글래스·안전여백)
 js/app.js           상태·화면·가져오기 흐름
-js/drive-sync.js    Google Drive 자동 동기화 (OAuth 토큰·번들 내려받기)
+js/drive-sync.js    Google Drive 자동 동기화 (OAuth 토큰·번들·메모 오버레이·첨부 업로드)
+js/memos.js         내 편집·첨부 오버레이 (병합·패치·파일 표시)
 js/graph.js         Canvas 2D 3D 구면 그래프 — 회전·원근 투영 (의존성 0)
 js/data.js          소스 정의·이름 통일, Keep/텍스트 파서, 데이터 기반 불용어 정리
 js/topics.js        주제(성단) 사전 20종 + 한국어 키워드 정제기
@@ -70,7 +78,7 @@ js/store.js         IndexedDB 저장소 (localStorage 폴백)
 data/sample.json    익명 샘플 32건 (문서·명함 포함)
 icons/              홈 화면 아이콘 (apple-touch-icon 180 · 192 · 512 · favicon 32 · icon.svg 원본)
 manifest.json       PWA 매니페스트 (standalone)
-test/               로컬 렌더·상호작용 점검 스크립트 (Playwright)
+test/               로컬 렌더·상호작용 점검 스크립트 (Playwright) · `node test/memos_unit.mjs` 단위 테스트
 ```
 
 빌드 없음. 파일을 그대로 올리면 동작합니다.

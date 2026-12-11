@@ -1127,6 +1127,14 @@ export function createGraph(canvas, graph, opt = {}) {
     neighbors: id => [...(nbr.get(id) ?? [])].map(i => byId.get(i)).filter(Boolean),
     positions: () => items.map(({ id }) => ({ id })),
     restore() { /* 구면 배치는 계산으로 정해진다 */ },
+    /* 메모를 고쳐 그래프를 다시 만들 때, 보던 회전·줌을 그대로 되돌린다 */
+    setView(v = {}) {
+      if (Number.isFinite(v.yaw)) yaw = v.yaw;
+      if (Number.isFinite(v.pitch)) pitch = v.pitch;
+      if (Number.isFinite(v.k)) view.k = v.k;
+      anim = null;
+      ensureLoop();
+    },
     fit, reheat: ensureLoop, redraw: ensureLoop, settle: () => ensureLoop(),
     zoomBy(f) {
       anim = null;

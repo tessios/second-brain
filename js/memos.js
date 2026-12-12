@@ -7,7 +7,7 @@
    · attachments 는 합집합으로, removedIds 는 '연결 해제' 표시로 따로 합친다
      (한 기기에서 본문을 고치고 다른 기기에서 파일을 붙여도 둘 다 남는다). */
 
-import { normalizeItem } from './data.js?v=8';
+import { normalizeItem } from './data.js?v=9';
 
 export const MEMOS_FILE = 'second_brain_memos.json';
 export const MEMOS_VERSION = 2;
@@ -129,6 +129,15 @@ export function mergeMemos(remote, local) {
 }
 
 /* ── 번들 + 오버레이 ── */
+/* 번들에 실린 첨부(드라이브 기술자료)와 사용자가 앱에서 붙인 첨부를 합친다.
+   오버레이 레코드가 첨부를 하나도 안 가졌다고 번들 첨부를 지우면 안 된다. */
+function unionAttachments(bundleAtts, userAtts, removedIds) {
+  const removed = new Set((Array.isArray(removedIds) ? removedIds : []).map(str));
+  const out = new Map();
+  [...(Array.isArray(bundleAtts) ? bundleAtts : []), ...(Array.isArray(userAtts) ? userAtts : [])]
+    .forEach(a => { if (a && a.id && !removed.has(str(a.id)) && !out.has(str(a.id))) out.set(str(a.id), a); });
+  return [...out.values()];
+}
 /* bundleItems: 정규화된 메모, state: sanitizeMemos 결과
    돌려주는 배열이 화면·저장소에 들어갈 최종 메모 목록이다. */
 export function overlayItems(bundleItems, state) {
@@ -142,7 +151,8 @@ export function overlayItems(bundleItems, state) {
       TEXT_KEYS.forEach(k => { if (rec.patch[k] !== undefined) raw[k] = rec.patch[k]; });
       const merged = normalizeItem(raw, base.source || 'memo');
       merged.keywords = rec.patch.keywords !== undefined ? cleanKeywords(rec.patch.keywords) : merged.keywords;
-      merged.attachments = rec.attachments;
+      merged.link = base.link || merged.link;
+      merged.attachments = unionAttachments(base.attachments, rec.attachments, rec.removedIds);
       merged.edited = true;
       merged.origin = 'bundle';
       map.set(rec.id, merged);
@@ -158,7 +168,7 @@ export function overlayItems(bundleItems, state) {
         time: rec.time
       }, 'memo');
       merged.keywords = rec.patch.keywords !== undefined ? cleanKeywords(rec.patch.keywords) : merged.keywords;
-      merged.attachments = rec.attachments;
+      merged.attachments = unionAttachments([], rec.attachments, rec.removedIds);
       merged.edited = true;
       merged.origin = 'quick';
       map.set(rec.id, merged);

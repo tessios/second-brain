@@ -1,6 +1,6 @@
 /* data.js — 소스 정의, 가져오기 파서, 주제·키워드 정리 */
 
-import { tagItem, topicsOf, extractKeywords as extractKw, topicColor, FALLBACK_TOPIC } from './topics.js?v=7';
+import { tagItem, topicsOf, extractKeywords as extractKw, topicColor, FALLBACK_TOPIC } from './topics.js?v=8';
 
 export { extractKw as extractKeywords };
 export { topicColor, topicsOf, FALLBACK_TOPIC };
@@ -63,6 +63,18 @@ export function normalizeItem(raw, fallbackSource = 'memo') {
     speakers: Number(raw.speakers || 0),
     path: raw.path || '',
     body: (raw.body || '').trim(),
+    // 번들에 실린 드라이브 파일 연결(기술자료)·블로그 원문 링크를 패널에서 바로 열 수 있게 남긴다
+    link: String(raw.link || raw.url || ''),
+    attachments: (Array.isArray(raw.attachments) ? raw.attachments : [])
+      .filter(a => a && (a.webViewLink || a.id))
+      .map(a => ({
+        id: String(a.id || a.name || 'file'),
+        name: String(a.name || '첨부 파일'),
+        mimeType: String(a.mimeType || ''),
+        size: Number(a.size) || 0,
+        webViewLink: String(a.webViewLink || ''),
+        uploadedAt: String(a.uploadedAt || '')
+      })),
     importedAt: new Date().toISOString()
   };
 }

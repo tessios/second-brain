@@ -11,7 +11,7 @@
      사용자의 편집은 앱이 만든 second_brain_memos.json 에 따로 쌓아 번들 위에 얹습니다.
    · 서버가 없습니다. 토큰은 이 브라우저의 localStorage 에만 남습니다. */
 
-import { MEMOS_FILE, sanitizeMemos, emptyMemos, mergeMemos } from './memos.js?v=8';
+import { MEMOS_FILE, sanitizeMemos, emptyMemos, mergeMemos } from './memos.js?v=9';
 
 export const DRIVE = {
   clientId: '746533653611-s8keromh27u55lptk5l05guldvhiq7lo.apps.googleusercontent.com',

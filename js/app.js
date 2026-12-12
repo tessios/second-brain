@@ -1,8 +1,8 @@
-import { buildGraph, createGraph } from './graph.js?v=8';
-import { SOURCES, srcLabel, srcColor, normalizeItem, parseFile, parseText, parseBundle, extractKeywords, stats, sourceCounts, topicCounts, topicColor, pruneKeywords, FALLBACK_TOPIC } from './data.js?v=8';
-import { store } from './store.js?v=8';
-import { drive } from './drive-sync.js?v=8';
-import { sanitizeMemos, emptyMemos, mergeMemos, overlayItems, memoRecord, diffPatch, stampAfter, fileKind, sizeText, tooBig, cleanKeywords, MAX_ATTACH_FILES, MAX_ATTACH_TOTAL } from './memos.js?v=8';
+import { buildGraph, createGraph } from './graph.js?v=9';
+import { SOURCES, srcLabel, srcColor, normalizeItem, parseFile, parseText, parseBundle, extractKeywords, stats, sourceCounts, topicCounts, topicColor, pruneKeywords, FALLBACK_TOPIC } from './data.js?v=9';
+import { store } from './store.js?v=9';
+import { drive } from './drive-sync.js?v=9';
+import { sanitizeMemos, emptyMemos, mergeMemos, overlayItems, memoRecord, diffPatch, stampAfter, fileKind, sizeText, tooBig, cleanKeywords, MAX_ATTACH_FILES, MAX_ATTACH_TOTAL } from './memos.js?v=9';
 
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -457,7 +457,8 @@ function applyFilter() {
   graph?.setMatch([...ids]);
 }
 
-const hay = it => [it.title, it.summary, (it.keywords || []).join(' '), it.path].join(' ').toLowerCase();
+const hay = it => [it.title, it.summary, (it.keywords || []).join(' '), it.path,
+  (it.attachments || []).map(a => a.name).join(' ')].join(' ').toLowerCase();
 
 /* ───────────── 첨부 파일 표시 ───────────── */
 const ICON_TEXT = { pdf: 'PDF', image: 'IMG', doc: 'DOC', sheet: 'XLS', text: 'TXT', file: 'FILE' };
@@ -486,6 +487,14 @@ function bindAttachmentLinks(root) {
     };
   });
 }
+
+const httpUrl = u => (/^https?:\/\//i.test(String(u || '')) ? String(u) : '');
+/* 원문 링크: 붙은 파일이 있으면 그 파일, 없으면 블로그 글 URL(path·link) */
+function itemLink(it) {
+  const att = (it.attachments || []).find(a => httpUrl(a.webViewLink));
+  return att ? att.webViewLink : (httpUrl(it.link) || httpUrl(it.path));
+}
+const fileLinkCount = it => (it.attachments || []).filter(a => httpUrl(a.webViewLink)).length;
 
 /* 그래프를 다시 만들되 보던 회전·줌과 열린 메모를 되돌린다 */
 function rebuild({ openId = null } = {}) {
@@ -760,6 +769,7 @@ function openPanel(node) {
       </div></div>
       <div class="p-foot">
         <button class="btn" data-act="edit">수정 · 파일 첨부</button>
+        ${itemLink(it) && !fileLinkCount(it) ? '<button class="btn" data-act="open">원문 열기</button>' : ''}
         <button class="btn" data-act="focus">그래프에서 보기</button>
         ${it.body ? '<button class="btn" data-act="body">본문 보기</button>' : ''}
         <button class="btn danger" data-act="del">삭제</button>
@@ -776,6 +786,13 @@ function openPanel(node) {
   if (del) del.onclick = () => removeItem(node.id);
   const ed = el.panelBody.querySelector('[data-act="edit"]');
   if (ed) ed.onclick = () => openEdit(node.id);
+  const op = el.panelBody.querySelector('[data-act="open"]');
+  if (op) op.onclick = () => {
+    const u = itemLink(items.find(i => i.id === node.id) || it);
+    if (!u) return toast('열 수 있는 원문 링크가 없습니다');
+    if (!navigator.onLine) return toast('오프라인에서는 원문을 열 수 없습니다');
+    window.open(u, '_blank', 'noopener,noreferrer');
+  };
   el.panel.hidden = false;
   el.panelScrim.hidden = window.innerWidth > 860;
   el.stage.classList.add('panel-open');

@@ -25,8 +25,10 @@ export function buildGraph(items, { maxHubs = 26, minShared = 2, topK = 2 } = {}
   items.forEach(it => { const t = (it.topics || [])[0]; if (t) primary.set(t, (primary.get(t) || 0) + 1); });
 
   const minHubSize = items.length >= 100 ? 1 : 2;
+  // 사람이 검토 인박스에서 직접 고른 성단(manualCluster)은 건수가 적어도 성단으로 살린다
+  const manualHubs = new Set(items.filter(it => it.manualCluster && (it.topics || [])[0]).map(it => it.topics[0]));
   const hubLabels = [...tcount.entries()]
-    .filter(([, c]) => c >= minHubSize)
+    .filter(([label, c]) => label && (c >= minHubSize || manualHubs.has(label)))
     .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
     .slice(0, maxHubs)
     .map(([label, count]) => ({ label, count: Math.max(primary.get(label) || 0, 1) }))
@@ -1035,6 +1037,7 @@ export function createGraph(canvas, graph, opt = {}) {
     ensureLoop();
   }, { passive: false, signal: ac.signal });
 
+  let sideIns = { l: 0, r: 0 };   // 좌우 HUD 점유 폭(px)
   function redrawSoon() { ensureLoop(); }
 
   /* ── 크기·화면 맞추기 ── */
@@ -1051,7 +1054,9 @@ export function createGraph(canvas, graph, opt = {}) {
 
   function fit(pad = 40) {
     const mobile = W < 640;
-    const ins = mobile ? { l: 8, r: 8, t: 78, b: 62 } : { l: 26, r: 26, t: 52, b: 66 };
+    const base = mobile ? { l: 8, r: 8, t: 78, b: 62 } : { l: 26, r: 26, t: 52, b: 66 };
+    // 좌우 HUD가 열려 있으면 그만큼 비워 두고 구를 가운데 앉힌다 (데스크톱만)
+    const ins = mobile ? base : { l: base.l + sideIns.l, r: base.r + sideIns.r, t: base.t, b: base.b };
     const aw = Math.max(120, W - ins.l - ins.r), ah = Math.max(120, H - ins.t - ins.b);
     // 구가 화면을 가득 채우게 (살짝 넘겨도 좋다)
     const k = Math.min(aw / (2 * R * 0.94), ah / (2 * R * 1.0));
@@ -1136,6 +1141,8 @@ export function createGraph(canvas, graph, opt = {}) {
       ensureLoop();
     },
     fit, reheat: ensureLoop, redraw: ensureLoop, settle: () => ensureLoop(),
+    /* 좌우 HUD 폭을 알려 주면 fit 이 그 안쪽에 구를 맞춘다 */
+    setInsets(l = 0, r = 0) { sideIns = { l: Math.max(0, Number(l) || 0), r: Math.max(0, Number(r) || 0) }; },
     zoomBy(f) {
       anim = null;
       view.k = Math.min(6, Math.max(0.12, view.k * f));

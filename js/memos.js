@@ -7,7 +7,7 @@
    · attachments 는 합집합으로, removedIds 는 '연결 해제' 표시로 따로 합친다
      (한 기기에서 본문을 고치고 다른 기기에서 파일을 붙여도 둘 다 남는다). */
 
-import { normalizeItem } from './data.js?v=9';
+import { normalizeItem, applyClusterOverride, normReviewStatus } from './data.js?v=10';
 
 export const MEMOS_FILE = 'second_brain_memos.json';
 export const MEMOS_VERSION = 2;
@@ -51,6 +51,17 @@ export function sanitizeAttachments(list) {
 
 export function emptyMemos() { return { version: MEMOS_VERSION, updatedAt: '', items: [] }; }
 
+/* 검토 인박스 결과 — 번들 패치(title/summary/body/keywords)와 따로 쌓아 충돌하지 않는다.
+   status: approved | hold | pending | '' , cluster: 사람이 고른 성단(빈 값 = 자동) */
+export function sanitizeReview(r) {
+  if (!r || typeof r !== 'object') return null;
+  const status = normReviewStatus(r.status);
+  const cluster = str(r.cluster).trim().slice(0, 40);
+  const updatedAt = str(r.updatedAt);
+  if (!status && !cluster) return null;
+  return { status, cluster, updatedAt };
+}
+
 /* 어떤 형태로 저장돼 있어도 읽을 수 있게 */
 export function sanitizeMemos(raw) {
   if (!raw) return emptyMemos();
@@ -78,13 +89,21 @@ export function sanitizeMemos(raw) {
       time: str(it.time).slice(0, 5),
       deleted: it.deleted === true,
       createdAt: str(it.createdAt),
-      updatedAt: str(it.updatedAt)
+      updatedAt: str(it.updatedAt),
+      review: sanitizeReview(it.review)
     });
   });
   return { version: MEMOS_VERSION, updatedAt: str(raw.updatedAt || ''), items: out };
 }
 
 export const patchKeys = rec => Object.keys(rec && rec.patch ? rec.patch : {});
+
+/* 검토 결과는 더 최근에 고친 쪽을 쓴다 */
+function pickReview(a, b) {
+  if (!a) return b || null;
+  if (!b) return a;
+  return str(b.updatedAt) >= str(a.updatedAt) ? b : a;
+}
 
 /* 같은 id 레코드 두 개(원격·로컬)를 하나로 */
 function mergeRecord(a, b) {
@@ -108,7 +127,8 @@ function mergeRecord(a, b) {
     time: newer.time || older.time,
     deleted: a.deleted || b.deleted,
     createdAt: older.createdAt || newer.createdAt,
-    updatedAt: str(newer.updatedAt) >= str(older.updatedAt) ? newer.updatedAt : older.updatedAt
+    updatedAt: str(newer.updatedAt) >= str(older.updatedAt) ? newer.updatedAt : older.updatedAt,
+    review: pickReview(a.review || null, b.review || null)
   };
   return rec;
 }
@@ -138,6 +158,14 @@ function unionAttachments(bundleAtts, userAtts, removedIds) {
     .forEach(a => { if (a && a.id && !removed.has(str(a.id)) && !out.has(str(a.id))) out.set(str(a.id), a); });
   return [...out.values()];
 }
+/* 오버레이의 검토 결과를 최종 메모에 반영한다 — 승인/보류 상태와 사람이 고른 성단 */
+function applyReview(item, review) {
+  if (!review) return item;
+  if (review.status) item.reviewStatus = normReviewStatus(review.status);
+  if (review.cluster) applyClusterOverride(item, review.cluster);
+  return item;
+}
+
 /* bundleItems: 정규화된 메모, state: sanitizeMemos 결과
    돌려주는 배열이 화면·저장소에 들어갈 최종 메모 목록이다. */
 export function overlayItems(bundleItems, state) {
@@ -153,6 +181,7 @@ export function overlayItems(bundleItems, state) {
       merged.keywords = rec.patch.keywords !== undefined ? cleanKeywords(rec.patch.keywords) : merged.keywords;
       merged.link = base.link || merged.link;
       merged.attachments = unionAttachments(base.attachments, rec.attachments, rec.removedIds);
+      applyReview(merged, rec.review);
       merged.edited = true;
       merged.origin = 'bundle';
       map.set(rec.id, merged);
@@ -169,6 +198,7 @@ export function overlayItems(bundleItems, state) {
       }, 'memo');
       merged.keywords = rec.patch.keywords !== undefined ? cleanKeywords(rec.patch.keywords) : merged.keywords;
       merged.attachments = unionAttachments([], rec.attachments, rec.removedIds);
+      applyReview(merged, rec.review);
       merged.edited = true;
       merged.origin = 'quick';
       map.set(rec.id, merged);

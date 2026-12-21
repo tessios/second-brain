@@ -14,7 +14,7 @@
 <meta name="color-scheme" content="dark">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Second Brain">
-<link rel="stylesheet" href="styles.css?v=10">
+<link rel="stylesheet" href="styles.css?v=11">
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body>
@@ -26,7 +26,10 @@
   </div>
 
   <nav class="tabs" role="tablist" aria-label="보기 전환">
-    <button class="tab on" data-view="graph" role="tab" aria-selected="true">그래프</button>
+    <button class="tab on" data-view="graph" role="tab" aria-selected="true">3D 구형</button>
+    <button class="tab" data-view="list" role="tab" aria-selected="false">리스트</button>
+    <button class="tab" data-view="tags" role="tab" aria-selected="false">태그 그룹</button>
+    <button class="tab" data-view="inbox" role="tab" aria-selected="false">인박스<span class="tab-n" id="tabInboxN" hidden></span></button>
     <button class="tab" data-view="timeline" role="tab" aria-selected="false">타임라인</button>
     <button class="tab" data-view="explore" role="tab" aria-selected="false">탐색</button>
   </nav>
@@ -54,10 +57,12 @@
           <button class="on" data-mode="browse" aria-pressed="true">살펴보기</button>
           <button data-mode="pick" aria-pressed="false">골라 보기</button>
         </div>
+        <button class="hud-badge" id="badgeHealth" type="button" aria-label="건강 점수 자세히">건강 <b>—</b></button>
       </div>
 
       <div class="hud hud-right">
         <span class="total" id="totalCount">전체 0개</span>
+        <button class="hud-badge" id="badgeInbox" type="button" aria-label="검토 인박스 요약 열기">인박스 <b>—</b></button>
         <button id="btnSearch" class="round" aria-label="검색" title="검색">
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.6-3.6"></path></svg>
         </button>
@@ -65,6 +70,24 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"></circle><path d="M12 11v5.5"></path><circle cx="12" cy="7.8" r="0.9" fill="currentColor" stroke="none"></circle></svg>
         </button>
       </div>
+
+      <!-- 좌측 슬림 HUD: 건강 점수 · 소스별 · 최근 갱신 -->
+      <aside class="hpanel hpanel-left" id="hudLeft" aria-label="건강 지표">
+        <div class="hp-head">
+          <span class="hp-title">지표</span>
+          <button class="hp-toggle" id="hudLeftToggle" type="button" aria-label="지표 HUD 접기" title="접기/펴기">‹</button>
+        </div>
+        <div class="hp-body" id="hudLeftBody"></div>
+      </aside>
+
+      <!-- 우측 슬림 HUD: 검토 인박스 · 자주 찾는 주제 -->
+      <aside class="hpanel hpanel-right" id="hudRight" aria-label="검토 인박스와 자주 찾는 주제">
+        <div class="hp-head">
+          <button class="hp-toggle" id="hudRightToggle" type="button" aria-label="인박스 HUD 접기" title="접기/펴기">›</button>
+          <span class="hp-title">인박스 · 주제</span>
+        </div>
+        <div class="hp-body" id="hudRightBody"></div>
+      </aside>
 
       <div class="ov searchbox" id="searchbox">
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.6-3.6"></path></svg>
@@ -94,6 +117,55 @@
   </section>
 
   <!-- ── 타임라인 ── -->
+  <section id="view-list" class="view" aria-label="리스트">
+    <div class="page-head db-head">
+      <h2>리스트</h2>
+      <p class="muted" id="listMeta"></p>
+    </div>
+    <div class="db-wrap">
+      <div class="db-filters" id="listFilters"></div>
+      <div class="saved-views" id="listSaved"></div>
+      <div class="db-table" role="table" aria-label="메모 리스트">
+        <div class="db-head-row" aria-hidden="true">
+          <span>제목</span><span>소스</span><span>날짜</span><span>성단</span><span>태그</span><span>검토</span>
+        </div>
+        <div id="listRows" class="db-rows"></div>
+      </div>
+      <div class="db-pager" id="listPager"></div>
+    </div>
+  </section>
+
+  <section id="view-tags" class="view" aria-label="태그 그룹">
+    <div class="page-head db-head">
+      <h2>태그 그룹</h2>
+      <p class="muted" id="tagsMeta"></p>
+    </div>
+    <div class="db-wrap">
+      <div class="db-filters" id="tagFilters"></div>
+      <div class="saved-views" id="tagSaved"></div>
+      <div class="tg-bar">
+        <div class="seg" id="tagModeSeg" role="group" aria-label="묶음 기준">
+          <button class="on" data-tmode="cluster" aria-pressed="true">성단별</button>
+          <button data-tmode="tag" aria-pressed="false">태그별</button>
+        </div>
+      </div>
+      <div id="tagGroups" class="tggrid"></div>
+    </div>
+  </section>
+
+  <section id="view-inbox" class="view" aria-label="검토 인박스">
+    <div class="page-head db-head">
+      <h2>검토 인박스</h2>
+      <p class="muted" id="inboxMeta"></p>
+    </div>
+    <div class="db-wrap">
+      <div class="inbox-status" id="inboxStatusChips" role="tablist" aria-label="인박스 상태"></div>
+      <div class="db-filters" id="inboxFilters"></div>
+      <div id="inboxList" class="inbox-list"></div>
+      <div class="db-pager" id="inboxPager"></div>
+    </div>
+  </section>
+
   <section id="view-timeline" class="view" aria-label="타임라인">
     <div class="page-head">
       <h2>타임라인</h2>
@@ -150,6 +222,16 @@
   <div id="panelBody"></div>
 </aside>
 <div id="panelScrim" class="scrim" hidden></div>
+
+<!-- 모바일 시트: 좌우 HUD를 대신하는 아래에서 올라오는 요약 -->
+<div id="sheetScrim" class="scrim" hidden></div>
+<section id="sheet" class="sheet" hidden role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
+  <div class="sheet-head">
+    <h3 id="sheetTitle">지표</h3>
+    <button id="sheetClose" class="panel-close" type="button" aria-label="닫기">✕</button>
+  </div>
+  <div id="sheetBody" class="sheet-body"></div>
+</section>
 
 <!-- 모달 -->
 <div id="modal" class="modal" hidden>
@@ -226,6 +308,6 @@
 
 <div id="toast" class="toast" hidden></div>
 
-<script type="module" src="js/app.js?v=9"></script>
+<script type="module" src="js/app.js?v=10"></script>
 </body>
 </html>

@@ -1,8 +1,15 @@
-import { buildGraph, createGraph } from './graph.js?v=9';
-import { SOURCES, srcLabel, srcColor, normalizeItem, parseFile, parseText, parseBundle, extractKeywords, stats, sourceCounts, topicCounts, topicColor, pruneKeywords, FALLBACK_TOPIC } from './data.js?v=9';
-import { store } from './store.js?v=9';
-import { drive } from './drive-sync.js?v=9';
-import { sanitizeMemos, emptyMemos, mergeMemos, overlayItems, memoRecord, diffPatch, stampAfter, fileKind, sizeText, tooBig, cleanKeywords, MAX_ATTACH_FILES, MAX_ATTACH_TOTAL } from './memos.js?v=9';
+import { buildGraph, createGraph } from './graph.js?v=10';
+import { SOURCES, srcLabel, srcColor, normalizeItem, parseFile, parseText, parseBundle, extractKeywords, stats, sourceCounts, topicCounts, topicColor, pruneKeywords, FALLBACK_TOPIC, normReviewStatus } from './data.js?v=10';
+import { store } from './store.js?v=10';
+import { drive } from './drive-sync.js?v=10';
+import { sanitizeMemos, emptyMemos, mergeMemos, overlayItems, memoRecord, diffPatch, stampAfter, fileKind, sizeText, tooBig, cleanKeywords, MAX_ATTACH_FILES, MAX_ATTACH_TOTAL } from './memos.js?v=10';
+import { computeHealth, normalizeHealthSummary, HEALTH_RULES } from './health.js?v=10';
+import {
+  DEFAULT_FILTER, SORTS, REVIEW_FILTERS, STATUS_LABEL, REASON_LABEL, LIST_PAGE, INBOX_PAGE, GROUP_PAGE,
+  reviewStatus, inboxReason, inboxQueue, inboxCounts, isUnclassified, withReviewStatus, applyReviewEdit,
+  filterItems, sortItems, clusterOptions, tagOptions, topTagsIn, groupByCluster, groupByTag,
+  sanitizeFilter, loadSavedViews, saveViews, addSavedView, removeSavedView, loadHud, saveHud
+} from './dbview.js?v=10';
 
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -10,11 +17,31 @@ const $$ = s => [...document.querySelectorAll(s)];
 let items = [];
 let mode = 'sample';           // sample | local
 let graph = null;
-let filterSource = 'all';
-let query = '';
+let dbFilter = { ...DEFAULT_FILTER };
+let dbSort = 'new';
+let savedViews = [];
 let panelNode = null;
 let focusLock = false;
 let labelMode = 'browse';    // browse(살펴보기) | pick(골라 보기)
+let view = 'graph';          // graph | list | tags | inbox | timeline | explore
+
+/* DB 뷰 상태 */
+let listPage = 1;
+let tagMode = 'cluster';
+let tagOpen = new Set();
+let tagShow = {};
+let inboxStatus = 'inbox';   // inbox | unclassified | pending | hold | approved
+let inboxPage = 1;
+let inboxEdit = null;        // { id, cluster, keywords }
+
+/* 건강 점수 · HUD */
+let health = null;
+let bundleHealth = null;     // Drive 번들에 health 필드가 있으면 그걸 우선 사용
+let lastBundleAt = '';
+let hud = { left: false, right: false };   // true = 접힘
+let sheetKind = '';
+const HUD_INSET = 220;       // 데스크톱 HUD가 차지하는 폭(px)
+const SAMPLE_READONLY = '샘플에서는 검토할 수 없습니다 · Drive를 연결하거나 내보낸 파일을 가져오세요';
 
 /* 사용자 편집·첨부 오버레이 (second_brain_memos.json) */
 let memos = emptyMemos();
@@ -47,6 +74,8 @@ async function boot() {
   const savedMemos = await store.getMeta('memos');
   if (savedMemos) memos = sanitizeMemos(savedMemos);
   memosDirty = !!(await store.getMeta('memosDirty'));
+  savedViews = loadSavedViews(localStorage);
+  hud = loadHud(localStorage);
   if (saved.length) { items = saved; mode = 'local'; }
   else {
     try {
@@ -57,6 +86,7 @@ async function boot() {
     } catch { items = []; mode = 'local'; }
   }
   pruneKeywords(items);
+  refreshHealth();
   build();
   wire();
   renderAll();
@@ -69,10 +99,23 @@ async function boot() {
   initDrive();
 }
 
+function applyGraphInsetsOnly() {
+  if (!graph) return;
+  const desktop = window.innerWidth > 860;
+  const l = desktop && !hud.left ? HUD_INSET : 0;
+  const r = desktop && !hud.right ? HUD_INSET : 0;
+  graph.setInsets(l, r);
+}
+function applyHudInsets() {
+  applyGraphInsetsOnly();
+  if (graph) graph.fit(52);
+}
+
 function build() {
   if (graph) { graph.destroy(); graph = null; }
   const g = buildGraph(items);
   graph = createGraph(el.canvas, g, { colorOf: n => topicColor(n.cluster) });
+  applyGraphInsetsOnly();
   graph.on('select', node => {
     panelNode = node;
     if (node) openPanel(node);
@@ -88,7 +131,12 @@ function build() {
   graph.settle(items.length > 220 ? 160 : 280);
   // 캔버스 크기가 잡힌 뒤에 화면에 꽉 차게 (fit을 너무 일찍 부르면 크기를 몰라 축소된다)
   if (!pendingView) setTimeout(() => { if (graph) graph.fit(52); }, 120);
-  window.__sb = { graph, get items() { return items; }, get mode() { return mode; }, get memos() { return memos; } };
+  window.__sb = {
+    graph, get items() { return items; }, get mode() { return mode; }, get memos() { return memos; },
+    get health() { return health; }, get view() { return view; }, get filter() { return dbFilter; },
+    get inbox() { return inboxCounts(items); }, get savedViews() { return savedViews; },
+    get hud() { return hud; }, go, renderAll
+  };
 }
 
 const LAYOUT_V = 4;
@@ -97,14 +145,23 @@ const saveLayout = () => { if (graph) store.setMeta('layout', { v: LAYOUT_V, pos
 
 /* ───────────── 렌더 ───────────── */
 function renderAll() {
+  refreshHealth();
   renderLegend(); renderChips(); renderMetrics();
   renderStrip(); renderTimeline(); renderExplore();
+  renderSavedViews(); renderFilterBars(); renderHud();
+  renderActiveView();
   el.dataChip.textContent = mode === 'sample' ? '샘플' : '내 데이터';
   el.dataChip.classList.toggle('live', mode === 'local');
   el.storeInfo.textContent = mode === 'sample'
     ? '지금은 익명 샘플입니다. 가져오면 내 데이터로 바뀝니다.'
     : `이 브라우저에 ${items.length}건 저장됨 · 서버 전송 없음`;
   applyFilter();
+}
+
+function renderActiveView() {
+  if (view === 'list') renderListView();
+  else if (view === 'tags') renderTagsView();
+  else if (view === 'inbox') renderInboxView();
 }
 
 const counts = () => sourceCounts(items);
@@ -114,7 +171,7 @@ function renderLegend() {
   const total = items.length;
   const rows = Object.keys(SOURCES).filter(s => c.get(s))
     .sort((a, b) => c.get(b) - c.get(a))
-    .map(s => `<button class="legend-row" data-src="${s}" aria-pressed="${filterSource === s}">
+    .map(s => `<button class="legend-row" data-src="${s}" aria-pressed="${dbFilter.source === s}">
         <i class="dot-src" data-src="${s}"></i><span>${srcLabel(s)}</span><b>${c.get(s)}</b></button>`).join('');
 
   const tc = [...topicCounts(items).entries()].sort((a, b) => b[1] - a[1]);
@@ -141,7 +198,7 @@ function renderChips() {
   const c = counts();
   const defs = [['all', '전체', items.length], ...Object.keys(SOURCES).filter(s => c.get(s)).map(s => [s, srcLabel(s), c.get(s)])];
   el.chips.innerHTML = defs.map(([k, label, n]) =>
-    `<button class="fchip ${filterSource === k ? 'on' : ''}" data-src="${k}">${label} ${n}</button>`).join('');
+    `<button class="fchip ${dbFilter.source === k ? 'on' : ''}" data-src="${k}">${label} ${n}</button>`).join('');
   el.chips.querySelectorAll('[data-src]').forEach(b => b.onclick = () => setSource(b.dataset.src));
 }
 
@@ -210,6 +267,568 @@ function renderExplore() {
   el.exploreList.querySelectorAll('[data-id]').forEach(b => b.onclick = () => focusItem(b.dataset.id));
 }
 
+/* ───────────── 건강 점수 · HUD ───────────── */
+function refreshHealth() {
+  let h = null;
+  if (bundleHealth && Number.isFinite(Number(bundleHealth.score))) {
+    h = normalizeHealthSummary(bundleHealth, items.length);
+  }
+  health = h || computeHealth(items);
+  return health;
+}
+
+function statusOf(it) {
+  const r = inboxReason(it);
+  if (r) return { key: r, label: REASON_LABEL[r] || r };
+  const s = reviewStatus(it);
+  if (s) return { key: s, label: STATUS_LABEL[s] || s };
+  return { key: '', label: '—' };
+}
+
+const fmtNum = n => {
+  const v = Math.round(Number(n) * 10) / 10;
+  return Number.isInteger(v) ? String(v) : v.toFixed(1);
+};
+const gradeColor = g => ({ A: '#5BE49B', B: '#68C7F2', C: '#E9A23B', D: '#F08A8A' }[g] || '#9aa4b2');
+
+function healthPanelHtml() {
+  const h = health;
+  if (!h) return '';
+  const rows = [...h.rules].filter(r => r.penalty > 0).sort((a, b) => b.penalty - a.penalty)
+    .map(r => `<div class="hd-row"><span>${esc(r.label)} <em>${r.count}건</em></span><b>−${fmtNum(r.penalty)}</b></div>`).join('');
+  const rules = h.rules.map(r =>
+    `<li><span>${esc(r.label)}</span><em>건당 −${fmtNum(r.per)} · 최대 −${fmtNum(r.cap)}</em></li>`).join('');
+  return `<div class="hp-sec hp-health">
+    <div class="hscore" data-grade="${esc(h.grade)}" style="--gc:${gradeColor(h.grade)}">
+      <span class="hscore-num"><b>${fmtNum(h.score)}</b><small>/100</small></span>
+      <span class="hscore-meta"><b>${esc(h.gradeLabel)}</b><small>건강 점수 ${esc(h.grade)}${h.source === 'bundle' ? ' · 번들' : ''}</small></span>
+    </div>
+    <div class="hdeduct">
+      ${rows || '<div class="hd-row ok"><span>감점 없음</span><b>0</b></div>'}
+      <div class="hd-total"><span>총 감점</span><b>−${fmtNum(h.totalDeduct)} · ${h.total}건</b></div>
+      ${(h.sharedLinks || []).length ? `<div class="hd-shared">공용 참조 링크 ${h.sharedLinks.length}개(감점 제외 · 최대 ${h.sharedLinks[0].count}건이 같은 문서)</div>` : ''}
+    </div>
+    <details class="hrules"><summary>감점 기준 보기</summary><ul>${rules}</ul></details>
+  </div>`;
+}
+
+function sourcesPanelHtml() {
+  const c = counts();
+  const rows = Object.keys(SOURCES).filter(s => c.get(s)).sort((a, b) => c.get(b) - c.get(a))
+    .map(s => `<button class="hp-row" data-hsrc="${s}" aria-pressed="${dbFilter.source === s}">
+        <i style="background:${srcColor(s)}"></i><span>${esc(srcLabel(s))}</span><b>${c.get(s)}</b></button>`).join('');
+  return `<div class="hp-sec"><h5>소스별 <span>${items.length}</span></h5>${rows || '<div class="hp-empty">데이터 없음</div>'}</div>`;
+}
+
+function updatedPanelHtml() {
+  const stamp = lastBundleAt ? fmtStamp(lastBundleAt) : '';
+  return `<div class="hp-sec hp-updated"><h5>최근 갱신</h5>
+    <div class="hp-up"><b>${esc(stamp || (mode === 'sample' ? '샘플 데이터' : '—'))}</b>
+      <span>${mode === 'sample' ? '익명 샘플' : '내 데이터'} · 전체 ${items.length}건</span></div>
+  </div>`;
+}
+
+function inboxMiniHtml(ic) {
+  const q = inboxQueue(items).slice(0, 4);
+  return `<div class="hp-sec hp-inbox">
+    <button class="hp-inbox-link" data-hact="open-inbox"><span>검토 인박스</span><b>${ic.inbox}</b></button>
+    ${q.length ? q.map(({ it }) => `<div class="hp-ib-row">
+        <button class="hp-ib-title" data-hopen="${esc(it.id)}" title="${esc(it.title || '')}">${esc(it.title || '제목 없음')}</button>
+        <button class="hp-ib-ok" data-happrove="${esc(it.id)}" title="승인" aria-label="승인">✓</button>
+      </div>`).join('') : '<div class="hp-empty">검토할 메모가 없습니다</div>'}
+    <div class="hp-ib-counts"><span>미분류 ${ic.unclassified}</span><span>대기 ${ic.pending}</span><span>보류 ${ic.hold}</span></div>
+  </div>`;
+}
+
+function topicsPanelHtml() {
+  const tc = [...topicCounts(items).entries()].sort((a, b) => b[1] - a[1]).slice(0, 6);
+  const max = Math.max(1, ...tc.map(x => x[1]));
+  const rows = tc.map(([t, n]) => `<button class="hp-topic" data-htopic="${esc(t)}">
+      <i style="background:${topicColor(t)}"></i><span>${esc(t)}</span><b>${n}</b>
+      <em style="width:${Math.max(6, Math.round(n / max * 100))}%;background:${topicColor(t)}"></em>
+    </button>`).join('');
+  return `<div class="hp-sec"><h5>자주 찾는 주제</h5>${rows || '<div class="hp-empty">주제가 없습니다</div>'}</div>`;
+}
+
+function renderHud() {
+  const h = health;
+  const ic = inboxCounts(items);
+  const bHealth = $('#badgeHealth');
+  if (bHealth) { bHealth.innerHTML = `건강 <b>${h ? fmtNum(h.score) : '—'}</b>`; bHealth.dataset.grade = (h && h.grade) || ''; }
+  const bInbox = $('#badgeInbox');
+  if (bInbox) { bInbox.innerHTML = `인박스 <b>${ic.inbox}</b>`; bInbox.classList.toggle('zero', ic.inbox === 0); }
+  const tabN = $('#tabInboxN');
+  if (tabN) { tabN.textContent = ic.inbox ? String(ic.inbox) : ''; tabN.hidden = !ic.inbox; }
+
+  const leftBody = $('#hudLeftBody');
+  if (leftBody) leftBody.innerHTML = healthPanelHtml() + sourcesPanelHtml() + updatedPanelHtml();
+  const rightBody = $('#hudRightBody');
+  if (rightBody) rightBody.innerHTML = inboxMiniHtml(ic) + topicsPanelHtml();
+
+  const hl = $('#hudLeft'), hr = $('#hudRight');
+  if (hl) { hl.classList.toggle('collapsed', !!hud.left); hl.dataset.side = 'left'; }
+  if (hr) { hr.classList.toggle('collapsed', !!hud.right); }
+  const lt = $('#hudLeftToggle'); if (lt) { lt.textContent = hud.left ? '›' : '‹'; lt.setAttribute('aria-expanded', String(!hud.left)); lt.title = hud.left ? '지표 펼치기' : '지표 접기'; }
+  const rt = $('#hudRightToggle'); if (rt) { rt.textContent = hud.right ? '‹' : '›'; rt.setAttribute('aria-expanded', String(!hud.right)); rt.title = hud.right ? '인박스 펼치기' : '인박스 접기'; }
+  document.body.classList.toggle('hud-right-open', !hud.right);
+  document.body.classList.toggle('hud-left-open', !hud.left);
+  if (sheetKind) renderSheet();
+}
+
+function toggleHud(side) {
+  hud[side] = !hud[side];
+  saveHud(localStorage, hud);
+  renderHud();
+  applyHudInsets();
+}
+
+function openSheet(kind) {
+  sheetKind = kind;
+  const t = $('#sheetTitle');
+  if (t) t.textContent = kind === 'health' ? '건강 지표' : '검토 인박스';
+  renderSheet();
+  const sh = $('#sheet'), sc = $('#sheetScrim');
+  if (sh) sh.hidden = false;
+  if (sc) sc.hidden = false;
+}
+function closeSheet() {
+  sheetKind = '';
+  const sh = $('#sheet'), sc = $('#sheetScrim');
+  if (sh) sh.hidden = true;
+  if (sc) sc.hidden = true;
+}
+function renderSheet() {
+  const body = $('#sheetBody');
+  if (!body || !sheetKind) return;
+  body.innerHTML = sheetKind === 'health'
+    ? healthPanelHtml() + sourcesPanelHtml() + updatedPanelHtml()
+    : inboxMiniHtml(inboxCounts(items)) + topicsPanelHtml();
+}
+
+/* ───────────── 필터 바 · 저장된 뷰 ───────────── */
+let filterSigCache = '';
+function filterSignature() {
+  const c = counts();
+  const cs = [...c.entries()].map(([k, v]) => k + v).join(',');
+  return `${items.length}|${cs}|${clusterOptions(items).map(x => x.label + x.count).join(',')}|${tagOptions(items).length}`;
+}
+function filterBarHtml(kind) {
+  const c = counts();
+  const clusters = clusterOptions(items);
+  const tags = tagOptions(items);
+  const srcs = ['all', ...Object.keys(SOURCES).filter(s => c.get(s))];
+  return `
+    <div class="fl-search">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.6-3.6"></path></svg>
+      <input class="fl-q" type="search" placeholder="검색어" value="${esc(dbFilter.q)}" aria-label="검색어" autocomplete="off">
+    </div>
+    <select class="fl-sel fl-src" aria-label="소스">
+      ${srcs.map(s => `<option value="${s}" ${dbFilter.source === s ? 'selected' : ''}>${s === 'all' ? '소스 전체' : srcLabel(s)} (${s === 'all' ? items.length : c.get(s) || 0})</option>`).join('')}
+    </select>
+    <select class="fl-sel fl-cluster" aria-label="성단">
+      <option value="all" ${dbFilter.cluster === 'all' ? 'selected' : ''}>성단 전체 (${clusters.length})</option>
+      ${clusters.map(x => `<option value="${esc(x.label)}" ${dbFilter.cluster === x.label ? 'selected' : ''}>${esc(x.label)} (${x.count})</option>`).join('')}
+    </select>
+    <select class="fl-sel fl-tag" aria-label="태그">
+      <option value="all" ${dbFilter.tag === 'all' ? 'selected' : ''}>태그 전체</option>
+      ${tags.map(x => `<option value="${esc(x.tag)}" ${dbFilter.tag === x.tag ? 'selected' : ''}>${esc(x.tag)} (${x.count})</option>`).join('')}
+    </select>
+    ${kind === 'inbox' ? '' : `<select class="fl-sel fl-review" aria-label="검토 상태">
+      ${REVIEW_FILTERS.map(x => `<option value="${x.key}" ${dbFilter.review === x.key ? 'selected' : ''}>${esc(x.label)}</option>`).join('')}
+    </select>`}
+    ${kind === 'list' ? `<select class="fl-sel fl-sort" aria-label="정렬">
+      ${SORTS.map(x => `<option value="${x.key}" ${dbSort === x.key ? 'selected' : ''}>${esc(x.label)}</option>`).join('')}
+    </select>` : ''}
+    <button class="btn fl-clear" type="button" data-flact="clear">초기화</button>`;
+}
+
+function renderFilterBars(force = false) {
+  const sig = filterSignature();
+  const targets = [['#listFilters', 'list'], ['#tagFilters', 'tags'], ['#inboxFilters', 'inbox']];
+  targets.forEach(([sel, kind]) => {
+    const root = $(sel);
+    if (!root) return;
+    if (force || root.dataset.sig !== sig) {
+      root.dataset.sig = sig;
+      root.innerHTML = filterBarHtml(kind);
+      bindFilterBar(root);
+    }
+    syncFilterBar(root);
+  });
+  filterSigCache = sig;
+}
+
+function syncFilterBar(root) {
+  const q = root.querySelector('.fl-q');
+  if (q && document.activeElement !== q && q.value !== dbFilter.q) q.value = dbFilter.q;
+  const ensureOpt = (sel, val) => {
+    const s = root.querySelector(sel);
+    if (!s) return;
+    if (val && val !== 'all' && ![...s.options].some(o => o.value === val)) {
+      const o = document.createElement('option');
+      o.value = val; o.textContent = val;
+      s.appendChild(o);
+    }
+    if (s.value !== val) s.value = val;
+  };
+  ensureOpt('.fl-src', dbFilter.source);
+  ensureOpt('.fl-cluster', dbFilter.cluster);
+  ensureOpt('.fl-tag', dbFilter.tag);
+  if (root.querySelector('.fl-review')) ensureOpt('.fl-review', dbFilter.review);
+  if (root.querySelector('.fl-sort')) ensureOpt('.fl-sort', dbSort);
+}
+
+function bindFilterBar(root) {
+  root.querySelector('.fl-q').oninput = e => { dbFilter.q = e.target.value; onFilterChange(); };
+  root.querySelector('.fl-src').onchange = e => { dbFilter.source = e.target.value; onFilterChange(); };
+  root.querySelector('.fl-cluster').onchange = e => { dbFilter.cluster = e.target.value; onFilterChange(); };
+  root.querySelector('.fl-tag').onchange = e => { dbFilter.tag = e.target.value; onFilterChange(); };
+  const rv = root.querySelector('.fl-review');
+  if (rv) rv.onchange = e => { dbFilter.review = e.target.value; onFilterChange(); };
+  const so = root.querySelector('.fl-sort');
+  if (so) so.onchange = e => { dbSort = e.target.value; listPage = 1; renderListView(); };
+  root.querySelector('[data-flact="clear"]').onclick = () => {
+    dbFilter = { ...DEFAULT_FILTER };
+    dbSort = 'new';
+    onFilterChange(true);
+  };
+}
+
+function onFilterChange() {
+  listPage = 1; inboxPage = 1; tagShow = {};
+  syncSearchBox();
+  renderFilterBars();
+  renderChips(); renderLegend();
+  applyFilter();
+  renderActiveView();
+}
+
+function syncSearchBox() {
+  if (el.q && el.q.value !== dbFilter.q) el.q.value = dbFilter.q;
+  if (el.qClear) el.qClear.hidden = !dbFilter.q;
+}
+
+function savedViewSummary(v) {
+  const parts = [];
+  const viewName = { list: '리스트', tags: '태그 그룹', inbox: '인박스' }[v.view] || '리스트';
+  parts.push(viewName);
+  const f = v.filter || {};
+  if (f.source && f.source !== 'all') parts.push(srcLabel(f.source));
+  if (f.cluster && f.cluster !== 'all') parts.push(f.cluster);
+  if (f.tag && f.tag !== 'all') parts.push('#' + f.tag);
+  if (f.review && f.review !== 'all') parts.push((REVIEW_FILTERS.find(x => x.key === f.review) || {}).label || f.review);
+  if (f.q) parts.push(`"${f.q}"`);
+  if (v.sort && v.sort !== 'new') parts.push((SORTS.find(x => x.key === v.sort) || {}).label || v.sort);
+  return parts.join(' · ');
+}
+
+function renderSavedViews() {
+  ['#listSaved', '#tagSaved'].forEach(sel => {
+    const root = $(sel);
+    if (!root) return;
+    root.innerHTML = `<span class="sv-label">저장된 뷰</span>`
+      + (savedViews.map(v => `<span class="sv-chip">
+          <button type="button" class="sv-apply" data-sv="${esc(v.id)}" title="${esc(savedViewSummary(v))}">${esc(v.name)}<em>${esc(savedViewSummary(v))}</em></button>
+          <button type="button" class="sv-del" data-svdel="${esc(v.id)}" aria-label="${esc(v.name)} 삭제" title="삭제">✕</button>
+        </span>`).join('') || '<span class="sv-empty muted small">아직 저장한 뷰가 없습니다</span>')
+      + `<span class="sv-new"><input class="sv-name" placeholder="뷰 이름 (예: 용접 미검토)" maxlength="40" aria-label="저장할 뷰 이름">`
+      + `<button class="btn" type="button" data-svadd="1">지금 필터 저장</button></span>`;
+    root.querySelectorAll('[data-sv]').forEach(b => b.onclick = () => applySavedView(b.dataset.sv));
+    root.querySelectorAll('[data-svdel]').forEach(b => b.onclick = () => {
+      savedViews = saveViews(localStorage, removeSavedView(savedViews, b.dataset.svdel));
+      renderSavedViews();
+    });
+    const add = root.querySelector('[data-svadd]');
+    const nameInput = root.querySelector('.sv-name');
+    if (add) add.onclick = () => {
+      const name = (nameInput.value || '').trim();
+      if (!name) { toast('뷰 이름을 적어 주세요'); nameInput.focus(); return; }
+      const viewName = (view === 'tags' || view === 'inbox') ? view : 'list';
+      const flt = view === 'inbox' ? { ...dbFilter, review: inboxStatus } : { ...dbFilter };
+      savedViews = saveViews(localStorage, addSavedView(savedViews, name, { view: viewName, sort: dbSort, filter: sanitizeFilter(flt) }));
+      renderSavedViews();
+      toast(`'${name}' 뷰를 저장했습니다`);
+    };
+  });
+}
+
+function applySavedView(id) {
+  const v = savedViews.find(x => x.id === id);
+  if (!v) return;
+  dbFilter = sanitizeFilter(v.filter);
+  dbSort = v.sort || 'new';
+  if (v.view === 'inbox') {
+    inboxStatus = ['inbox', 'unclassified', 'pending', 'hold', 'approved'].includes(dbFilter.review) ? dbFilter.review : 'inbox';
+  }
+  syncSearchBox();
+  go(v.view);
+  toast(`저장된 뷰 '${v.name}' 적용`);
+}
+
+/* ───────────── 리스트 뷰 (DB 테이블) ───────────── */
+function pagerHtml(page, pages, total, start, count) {
+  if (!total) return '';
+  return `<button class="btn" data-page="${page - 1}" ${page <= 1 ? 'disabled' : ''} aria-label="이전 페이지">‹ 이전</button>
+    <span class="pg-info">${start + 1}–${start + count} / ${total}건 · ${page} / ${pages}쪽</span>
+    <button class="btn" data-page="${page + 1}" ${page >= pages ? 'disabled' : ''} aria-label="다음 페이지">다음 ›</button>`;
+}
+function bindPager(root, cb) {
+  if (!root) return;
+  root.querySelectorAll('[data-page]').forEach(b => b.onclick = () => { if (b.disabled) return; cb(Number(b.dataset.page)); });
+}
+
+function dbRowHtml(it) {
+  const st = statusOf(it);
+  const kw = it.keywords || [];
+  return `<div class="db-row" role="button" tabindex="0" data-id="${esc(it.id)}">
+    <span class="db-title" title="${esc(it.title || '')}">${esc(it.title || '제목 없음')}</span>
+    <span class="db-src"><i style="background:${srcColor(it.source)}"></i>${esc(srcLabel(it.source))}</span>
+    <span class="db-date">${shortDate(it.date)}</span>
+    <span class="db-cluster"><i style="background:${topicColor(it.cluster)}"></i><span>${esc(it.cluster || '')}</span></span>
+    <span class="db-tags">${kw.slice(0, 3).map(k => `<em>${esc(k)}</em>`).join('')}${kw.length > 3 ? `<em>+${kw.length - 3}</em>` : ''}</span>
+    <span class="db-status" data-st="${esc(st.key)}">${esc(st.label)}</span>
+  </div>`;
+}
+function bindRowOpen(root) {
+  root.querySelectorAll('.db-row[data-id]').forEach(r => {
+    r.onclick = () => openDetailFor(r.dataset.id);
+    r.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openDetailFor(r.dataset.id); } };
+  });
+}
+
+function renderListView() {
+  const filtered = sortItems(filterItems(items, dbFilter), dbSort);
+  const total = filtered.length;
+  const pages = Math.max(1, Math.ceil(total / LIST_PAGE));
+  if (listPage > pages) listPage = pages;
+  if (listPage < 1) listPage = 1;
+  const start = (listPage - 1) * LIST_PAGE;
+  const rows = filtered.slice(start, start + LIST_PAGE);
+  const meta = $('#listMeta');
+  if (meta) meta.textContent = total ? `${total}건 중 ${start + 1}–${start + rows.length} · 전체 ${items.length}건` : '조건에 맞는 메모가 없습니다';
+  const box = $('#listRows');
+  box.innerHTML = rows.map(dbRowHtml).join('')
+    || '<div class="db-empty">조건에 맞는 메모가 없습니다. 필터를 바꾸거나 [초기화]를 눌러 보세요.</div>';
+  bindRowOpen(box);
+  const pg = $('#listPager');
+  pg.innerHTML = pagerHtml(listPage, pages, total, start, rows.length);
+  bindPager(pg, p => { listPage = p; renderListView(); window.scrollTo?.(0, 0); });
+}
+
+/* ───────────── 태그 그룹 뷰 ───────────── */
+function renderTagsView() {
+  const base = filterItems(items, dbFilter);
+  const groups = tagMode === 'cluster' ? groupByCluster(base) : groupByTag(base, 30);
+  const meta = $('#tagsMeta');
+  if (meta) meta.textContent = `${base.length}건 · ${groups.length}개 ${tagMode === 'cluster' ? '성단' : '태그'} 묶음`;
+  $$('#tagModeSeg button').forEach(b => {
+    const on = b.dataset.tmode === tagMode;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+  });
+  const box = $('#tagGroups');
+  if (!groups.length) { box.innerHTML = '<div class="db-empty">조건에 맞는 묶음이 없습니다.</div>'; return; }
+  box.innerHTML = groups.map(g => {
+    const open = tagOpen.has(g.key);
+    const color = tagMode === 'cluster' ? topicColor(g.label) : '#9aa7c0';
+    const shown = tagShow[g.key] || GROUP_PAGE;
+    const slice = open ? g.items.slice(0, shown) : [];
+    const top = topTagsIn(g.items, 6);
+    return `<section class="tgcard${open ? ' open' : ''}" data-key="${esc(g.key)}">
+      <button class="tghead" type="button" data-gtoggle="${esc(g.key)}" aria-expanded="${open}">
+        <i style="background:${color}"></i>
+        <span class="tgname">${esc(g.label)}</span>
+        <b class="tgcount">${g.items.length}</b>
+        <span class="tgchev">${open ? '접기' : '펼치기'}</span>
+      </button>
+      ${top.length ? `<div class="tgtags">${top.map(t => `<button class="tgchip" type="button" data-gtag="${esc(t)}">${esc(t)}</button>`).join('')}</div>` : ''}
+      ${open ? `<div class="tgitems">${slice.map(dbRowHtml).join('')}
+        ${g.items.length > slice.length ? `<button class="btn tgmore" type="button" data-gmore="${esc(g.key)}">더 보기 (${slice.length} / ${g.items.length})</button>` : ''}
+      </div>` : ''}
+    </section>`;
+  }).join('');
+  bindRowOpen(box);
+}
+
+/* ───────────── 검토 인박스 ───────────── */
+const INBOX_TABS = [['inbox', '검토 필요'], ['unclassified', '미분류'], ['pending', '검토 대기'], ['hold', '보류'], ['approved', '승인됨']];
+
+function inboxCardHtml(it, reason) {
+  const st = reviewStatus(it);
+  const editing = inboxEdit && inboxEdit.id === it.id;
+  const kw = it.keywords || [];
+  const clusters = clusterOptions(items).map(c => c.label);
+  if (editing && inboxEdit.cluster && !clusters.includes(inboxEdit.cluster)) clusters.push(inboxEdit.cluster);
+  return `<article class="ib-card" data-id="${esc(it.id)}" data-reason="${esc(reason)}">
+    <div class="ib-top">
+      <i style="background:${srcColor(it.source)}"></i><span>${esc(srcLabel(it.source))}</span>
+      <span class="ib-sep">·</span><span>${shortDate(it.date)}</span>
+      <span class="ib-reason" data-r="${esc(reason)}">${esc(reason === 'approved' ? '승인됨' : (REASON_LABEL[reason] || reason))}</span>
+    </div>
+    <button class="ib-title" type="button" data-open="${esc(it.id)}">${esc(it.title || '제목 없음')}</button>
+    <p class="ib-sum">${esc(it.summary || '(요약 없음)')}</p>
+    <div class="ib-meta">
+      <button class="ib-cluster" type="button" data-setcluster="${esc(it.cluster || '')}" style="--c:${topicColor(it.cluster)}"><i></i>${esc(it.cluster || '')}</button>
+      ${kw.map(k => `<span class="ib-kw">${esc(k)}</span>`).join('') || '<span class="ib-nokw">태그 없음</span>'}
+    </div>
+    ${editing ? `<div class="ib-edit">
+        <label class="ib-field"><span>성단</span>
+          <select class="input ib-ecluster" aria-label="성단 선택">
+            <option value="">자동 분류 (${esc(it.cluster || '')})</option>
+            ${clusters.map(c => `<option value="${esc(c)}" ${inboxEdit.cluster === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}
+          </select>
+        </label>
+        <label class="ib-field"><span>태그 (쉼표로 구분)</span>
+          <input class="input ib-ekw" value="${esc(inboxEdit.keywords || '')}" placeholder="예: 용접, 절차서" aria-label="태그">
+        </label>
+        <div class="ib-edit-row">
+          <button class="btn solid" type="button" data-act="save-edit">저장하고 승인</button>
+          <button class="btn" type="button" data-act="cancel-edit">취소</button>
+        </div>
+      </div>` : `<div class="ib-actions">
+        ${st !== 'approved' ? '<button class="btn solid" type="button" data-act="approve">승인</button>' : ''}
+        <button class="btn" type="button" data-act="edit">태그·성단 수정</button>
+        ${st !== 'hold' ? '<button class="btn" type="button" data-act="hold">보류</button>' : '<button class="btn" type="button" data-act="unhold">보류 해제</button>'}
+        ${st === 'approved' ? '<button class="btn" type="button" data-act="unapprove">승인 취소</button>' : ''}
+      </div>`}
+  </article>`;
+}
+
+function renderInboxView() {
+  const c = inboxCounts(items);
+  const chips = $('#inboxStatusChips');
+  if (chips) {
+    chips.innerHTML = INBOX_TABS.map(([k, label]) =>
+      `<button class="ib-chip${inboxStatus === k ? ' on' : ''}" type="button" role="tab" aria-selected="${inboxStatus === k}" data-inbox="${k}">${label} <b>${c[k]}</b></button>`).join('');
+  }
+  const base = filterItems(items, { ...dbFilter, review: 'all' });
+  let list;
+  if (inboxStatus === 'approved') list = sortItems(base.filter(it => reviewStatus(it) === 'approved'), 'new').map(it => ({ it, reason: 'approved' }));
+  else if (inboxStatus === 'inbox') list = inboxQueue(base);
+  else list = inboxQueue(base).filter(x => x.reason === inboxStatus);
+
+  const total = list.length;
+  const pages = Math.max(1, Math.ceil(total / INBOX_PAGE));
+  if (inboxPage > pages) inboxPage = pages;
+  if (inboxPage < 1) inboxPage = 1;
+  const start = (inboxPage - 1) * INBOX_PAGE;
+  const slice = list.slice(start, start + INBOX_PAGE);
+  const label = (INBOX_TABS.find(x => x[0] === inboxStatus) || [])[1] || '검토 필요';
+  const meta = $('#inboxMeta');
+  if (meta) meta.textContent = `${label} ${total}건 · 전체 ${items.length}건 중 검토 필요 ${c.inbox}건`;
+  const box = $('#inboxList');
+  box.innerHTML = slice.map(({ it, reason }) => inboxCardHtml(it, reason)).join('')
+    || `<div class="db-empty">${inboxStatus === 'inbox' ? '검토할 메모가 없습니다. 모두 분류됐습니다.' : '조건에 맞는 메모가 없습니다.'}</div>`;
+  const pg = $('#inboxPager');
+  pg.innerHTML = pagerHtml(inboxPage, pages, total, start, slice.length);
+  bindPager(pg, p => { inboxPage = p; renderInboxView(); });
+}
+
+function onInboxClick(e) {
+  const card = e.target.closest('.ib-card');
+  if (!card) return;
+  const id = card.dataset.id;
+  const actBtn = e.target.closest('[data-act]');
+  if (actBtn) {
+    const act = actBtn.dataset.act;
+    if (act === 'approve') return setReview(id, 'approved');
+    if (act === 'hold') return setReview(id, 'hold');
+    if (act === 'unhold' || act === 'unapprove') return setReview(id, '');
+    if (act === 'edit') {
+      const it = items.find(i => i.id === id);
+      if (!it) return;
+      inboxEdit = { id, cluster: it.manualCluster ? it.cluster : '', keywords: (it.keywords || []).join(', ') };
+      renderInboxView();
+      return;
+    }
+    if (act === 'cancel-edit') { inboxEdit = null; renderInboxView(); return; }
+    if (act === 'save-edit') {
+      const cl = card.querySelector('.ib-ecluster');
+      const kw = card.querySelector('.ib-ekw');
+      return saveReviewEdit(id, cl ? cl.value : '', kw ? kw.value : '');
+    }
+  }
+  const openBtn = e.target.closest('[data-open]');
+  if (openBtn) return openDetailFor(id);
+  const clBtn = e.target.closest('[data-setcluster]');
+  if (clBtn && clBtn.dataset.setcluster) { dbFilter.cluster = clBtn.dataset.setcluster; onFilterChange(); }
+}
+
+/* 오버레이 한 건 갱신 */
+function upsertMemo(rec) {
+  const i = memos.items.findIndex(x => x.id === rec.id);
+  if (i >= 0) memos.items[i] = rec; else memos.items.push(rec);
+  memos.updatedAt = stampAfter(memos.updatedAt);
+}
+
+/* 승인 / 보류 / 대기 되돌리기 */
+async function setReview(id, status) {
+  if (mode === 'sample') return toast(SAMPLE_READONLY);
+  const it = items.find(i => i.id === id);
+  if (!it) return;
+  const st = normReviewStatus(status);
+  const prev = memoRecord(memos, id);
+  const now = stampAfter((prev && prev.updatedAt) || '');
+  const oldRv = (prev && prev.review) || null;
+  const cluster = oldRv ? (oldRv.cluster || '') : '';
+  const review = (!st && !cluster) ? null : { status: st, cluster, updatedAt: now };
+  upsertMemo({
+    ...(prev || {}),
+    id,
+    origin: prev ? prev.origin : (String(id).startsWith('memo-') ? 'quick' : 'bundle'),
+    review,
+    source: it.source, kind: it.kind, date: it.date, time: it.time,
+    deleted: false,
+    createdAt: (prev && prev.createdAt) || it.importedAt || new Date().toISOString(),
+    updatedAt: now
+  });
+  const next = withReviewStatus(it, st);
+  await store.put([next]);
+  items = items.map(x => (x.id === id ? next : x));
+  await persistMemos();
+  afterReviewChange(id, false);
+  toast(st === 'approved' ? '승인했습니다' : st === 'hold' ? '보류로 표시했습니다' : '검토 대기로 되돌렸습니다');
+}
+
+/* 태그·성단을 고치고 승인 */
+async function saveReviewEdit(id, clusterVal, kwText) {
+  if (mode === 'sample') return toast(SAMPLE_READONLY);
+  const it = items.find(x => x.id === id);
+  if (!it) return;
+  const kw = cleanKeywords(String(kwText || '').split(',').map(s => s.trim()).filter(Boolean));
+  const cluster = String(clusterVal || '').trim();
+  const next = applyReviewEdit(it, { cluster, keywords: kw });
+  const prev = memoRecord(memos, id);
+  const now = stampAfter((prev && prev.updatedAt) || '');
+  const patch = { ...((prev && prev.patch) || {}) };
+  if (kw.length) patch.keywords = cleanKeywords(next.keywords);
+  upsertMemo({
+    ...(prev || {}),
+    id,
+    origin: prev ? prev.origin : (String(id).startsWith('memo-') ? 'quick' : 'bundle'),
+    patch,
+    review: { status: 'approved', cluster, updatedAt: now },
+    source: next.source, kind: next.kind, date: next.date, time: next.time,
+    deleted: false,
+    createdAt: (prev && prev.createdAt) || it.importedAt || new Date().toISOString(),
+    updatedAt: now
+  });
+  await store.put([next]);
+  items = items.map(x => (x.id === id ? next : x));
+  await persistMemos();
+  inboxEdit = null;
+  rebuild();
+  toast(cluster ? `성단을 '${cluster}'(으)로 고정하고 승인했습니다` : '태그를 고치고 승인했습니다');
+}
+
+function afterReviewChange(id, needsRebuild) {
+  if (needsRebuild) { rebuild(); return; }
+  const it = items.find(x => x.id === id);
+  const n = graph && graph.node(id);
+  if (n && it) { n.data = it; n.label = it.title || '제목 없음'; }
+  renderAll();
+}
+
 /* ───────────── Google Drive 자동 동기화 ───────────── */
 const driveUI = { state: 'off', note: '', error: '' };
 let driveSyncing = false;
@@ -268,6 +887,9 @@ async function syncDrive({ silent = false, manual = false } = {}) {
   driveUI.state = 'busy'; driveUI.error = ''; driveUI.note = ''; renderDrive();
   try {
     const r = await drive.sync();
+    // 건강 점수: 번들에 health 필드가 있으면 그걸 쓰고, 없으면 앱이 즉석 계산한다
+    bundleHealth = r.health ? normalizeHealthSummary(r.health, (r.items || []).length) : null;
+    lastBundleAt = r.generatedAt || lastBundleAt;
     // 기기 두 대의 오버레이를 합치고, 로컬이 더 새로우면 드라이브에도 올린다
     const merged = mergeMemos(r.memos, memos);
     const localNewer = merged.changed || memosDirty;
@@ -282,6 +904,7 @@ async function syncDrive({ silent = false, manual = false } = {}) {
       drive.commit(r, r.prevIds);
       driveUI.state = 'on';
       renderDrive();
+      refreshHealth(); renderHud();
       if (manual) toast('이미 최신입니다');
     }
     if (r.memosError) driveUI.note = '메모 파일을 읽지 못했습니다';
@@ -363,13 +986,6 @@ async function pushMemos({ quiet = true } = {}) {
   }
 }
 
-/* 오버레이 한 건 갱신 */
-function upsertMemo(rec) {
-  const i = memos.items.findIndex(x => x.id === rec.id);
-  if (i >= 0) memos.items[i] = rec; else memos.items.push(rec);
-  memos.updatedAt = stampAfter(memos.updatedAt);
-}
-
 async function connectDrive() {
   const wasConnected = drive.connected;
   driveUI.state = 'busy'; driveUI.error = ''; driveUI.note = 'Google 로그인 창에서 계정을 선택하세요'; renderDrive();
@@ -437,28 +1053,20 @@ function fmtStamp(s) {
 
 /* ───────────── 필터 ───────────── */
 function setSource(s) {
-  filterSource = (filterSource === s && s !== 'all') ? 'all' : s;
-  renderChips(); renderLegend();
-  applyFilter();
+  dbFilter.source = (dbFilter.source === s && s !== 'all') ? 'all' : s;
+  onFilterChange();
 }
 
 function applyFilter() {
-  const q = query.trim().toLowerCase();
-  const none = filterSource === 'all' && !q;
+  const f = dbFilter;
+  const q = String(f.q || '').trim();
+  const none = f.source === 'all' && f.cluster === 'all' && f.tag === 'all' && f.review === 'all' && !q;
   if (none) { graph?.setMatch(null); return; }
-  const ids = new Set();
-  items.forEach(it => {
-    if (filterSource !== 'all' && it.source !== filterSource) return;
-    if (q && !hay(it).includes(q)) return;
-    ids.add(it.id);
-  });
+  const ids = new Set(filterItems(items, f).map(it => it.id));
   // 매칭된 메모에 연결된 허브도 함께 살린다
-  ids.forEach(id => graph.neighbors(id).forEach(n => { if (n.hub) ids.add(n.id); }));
+  ids.forEach(id => (graph?.neighbors(id) || []).forEach(n => { if (n.hub) ids.add(n.id); }));
   graph?.setMatch([...ids]);
 }
-
-const hay = it => [it.title, it.summary, (it.keywords || []).join(' '), it.path,
-  (it.attachments || []).map(a => a.name).join(' ')].join(' ').toLowerCase();
 
 /* ───────────── 첨부 파일 표시 ───────────── */
 const ICON_TEXT = { pdf: 'PDF', image: 'IMG', doc: 'DOC', sheet: 'XLS', text: 'TXT', file: 'FILE' };
@@ -694,6 +1302,11 @@ async function saveEdit() {
   next.date = it.date; next.time = it.time;
   next.attachments = attach;
   next.edited = true;
+  // 검토 상태·수동 성단은 normalizeItem 이 지우므로 보존한다
+  next.reviewStatus = it.reviewStatus || '';
+  if (it.manualCluster && it.cluster) {
+    next.topics = it.topics; next.topicScores = it.topicScores; next.cluster = it.cluster; next.manualCluster = true;
+  }
 
   const prev = memoRecord(memos, it.id);
   upsertMemo({
@@ -752,8 +1365,10 @@ function openPanel(node) {
   } else {
     const it = node.data || items.find(i => i.id === node.id) || {};
     const rel = graph.neighbors(node.id).filter(n => !n.hub);
+    const st = reviewStatus(it);
     const meta = [fmtDateTime(it), it.duration ? dur(it.duration) : '', it.speakers ? `화자 ${it.speakers}` : '',
-      it.decisions ? `결정 ${it.decisions}` : '', it.actions ? `액션 ${it.actions}` : ''].filter(Boolean);
+      it.decisions ? `결정 ${it.decisions}` : '', it.actions ? `액션 ${it.actions}` : '',
+      st ? `검토 ${STATUS_LABEL[st] || st}` : '', it.manualCluster ? '성단 고정' : ''].filter(Boolean);
     el.panelBody.innerHTML = `
       <div class="p-src"><i style="background:${srcColor(it.source)}"></i>${esc(srcLabel(it.source))} · ${esc(it.kind || 'memo')}${it.edited ? ' · 수정됨' : ''}</div>
       <h2>${esc(it.title || '제목 없음')}</h2>
@@ -803,17 +1418,28 @@ function closePanel(fromGraph = false) {
   if (!fromGraph) graph?.clear();
 }
 
+function openDetailFor(id) {
+  const it = items.find(i => i.id === id);
+  if (!it) return;
+  let node = graph && graph.node(id);
+  if (!node) node = { id, label: it.title || '제목 없음', hub: false, source: it.source, cluster: it.cluster, data: it };
+  else node.data = it;
+  panelNode = node;
+  openPanel(node);
+}
+
 function focusItem(id) {
   go('graph');
   const n = graph.node(id);
   if (n) setTimeout(() => graph.focus(id), 40);
+  else { openDetailFor(id); }
 }
 function showHub(k) {
   go('graph');
   if (graph.node('t:' + k)) { setTimeout(() => graph.focusCluster(k, 1.1), 30); return; }
   // 성단이 아닌 키워드는 검색으로 넘긴다
-  query = k; el.q.value = k; el.qClear.hidden = false;
-  applyFilter();
+  dbFilter.q = k; syncSearchBox();
+  onFilterChange();
   toast(`‘${k}’ 검색`);
 }
 
@@ -895,6 +1521,56 @@ function wire() {
     });
     graph?.setLabelMode(labelMode);
     if (labelMode === 'pick') toast('메모 이름까지 보여 줍니다');
+  });
+
+  // 태그 그룹: 성단별 / 태그별
+  $$('#tagModeSeg button').forEach(b => b.onclick = () => {
+    tagMode = b.dataset.tmode === 'tag' ? 'tag' : 'cluster';
+    tagOpen.clear(); tagShow = {};
+    renderTagsView();
+  });
+  // 태그 그룹 카드 이벤트 위임
+  $('#tagGroups').addEventListener('click', e => {
+    const tg = e.target.closest('[data-gtoggle]');
+    if (tg) {
+      const k = tg.dataset.gtoggle;
+      if (tagOpen.has(k)) tagOpen.delete(k); else tagOpen.add(k);
+      renderTagsView();
+      return;
+    }
+    const gm = e.target.closest('[data-gmore]');
+    if (gm) { const k = gm.dataset.gmore; tagShow[k] = (tagShow[k] || GROUP_PAGE) + GROUP_PAGE; renderTagsView(); return; }
+    const gt = e.target.closest('[data-gtag]');
+    if (gt) { dbFilter.tag = gt.dataset.gtag; onFilterChange(); return; }
+    const row = e.target.closest('.db-row[data-id]');
+    if (row) openDetailFor(row.dataset.id);
+  });
+
+  // 인박스 상태 칩 · 카드 이벤트 위임
+  $('#inboxStatusChips').addEventListener('click', e => {
+    const b = e.target.closest('[data-inbox]');
+    if (!b) return;
+    inboxStatus = b.dataset.inbox;
+    inboxPage = 1; inboxEdit = null;
+    renderInboxView();
+  });
+  $('#inboxList').addEventListener('click', onInboxClick);
+
+  // HUD · 시트 · 모바일 배지
+  $('#hudLeftToggle').onclick = () => toggleHud('left');
+  $('#hudRightToggle').onclick = () => toggleHud('right');
+  const bh = $('#badgeHealth'); if (bh) bh.onclick = () => openSheet('health');
+  const bi = $('#badgeInbox'); if (bi) bi.onclick = () => openSheet('inbox');
+  const sc = $('#sheetClose'); if (sc) sc.onclick = () => closeSheet();
+  const ss = $('#sheetScrim'); if (ss) ss.onclick = () => closeSheet();
+  document.addEventListener('click', e => {
+    const t = e.target.closest('[data-hact],[data-hsrc],[data-htopic],[data-hopen],[data-happrove]');
+    if (!t) return;
+    if (t.dataset.hact === 'open-inbox') { closeSheet(); go('inbox'); return; }
+    if (t.dataset.hsrc) { closeSheet(); if (view !== 'graph') go('graph'); setSource(t.dataset.hsrc); return; }
+    if (t.dataset.htopic) { closeSheet(); showHub(t.dataset.htopic); return; }
+    if (t.dataset.hopen) { closeSheet(); openDetailFor(t.dataset.hopen); return; }
+    if (t.dataset.happrove) { closeSheet(); setReview(t.dataset.happrove, 'approved'); return; }
   });
 
   // 범례 팝오버
@@ -1039,7 +1715,7 @@ function wire() {
   $('#btnExport').onclick = () => {
     if (!items.length) return toast('내보낼 데이터가 없습니다');
     download(`second-brain-${new Date().toISOString().slice(0, 10)}.json`,
-      JSON.stringify({ version: 1, exportedAt: new Date().toISOString(), items }, null, 1));
+      JSON.stringify({ version: 1, exportedAt: new Date().toISOString(), health: health || undefined, items }, null, 1));
     toast('JSON으로 내보냈습니다');
   };
 
@@ -1055,15 +1731,17 @@ function wire() {
   };
 
   el.q.oninput = () => {
-    query = el.q.value;
-    el.qClear.hidden = !query;
+    dbFilter.q = el.q.value;
+    if (el.qClear) el.qClear.hidden = !dbFilter.q;
+    syncFilterBarMaybe();
     applyFilter();
-    if (query.trim().length >= 2) {
-      const hits = items.filter(it => hay(it).includes(query.trim().toLowerCase()));
+    renderActiveView();
+    if (dbFilter.q.trim().length >= 2) {
+      const hits = filterItems(items, { ...dbFilter, review: 'all' });
       if (hits.length === 1) graph?.focus(hits[0].id, 1.3);
     }
   };
-  el.qClear.onclick = () => { el.q.value = ''; query = ''; el.qClear.hidden = true; applyFilter(); };
+  el.qClear.onclick = () => { el.q.value = ''; dbFilter.q = ''; el.qClear.hidden = true; syncFilterBarMaybe(); applyFilter(); renderActiveView(); };
 
   $('#zIn').onclick = () => graph?.zoomBy(1.25);
   $('#zOut').onclick = () => graph?.zoomBy(0.8);
@@ -1080,27 +1758,44 @@ function wire() {
 
   window.addEventListener('keydown', e => {
     if (e.key === 'Escape') {
-      if (!el.modal.hidden) closeModal();
+      if (!$('#sheet')?.hidden) closeSheet();
+      else if (!el.modal.hidden) closeModal();
       else if (!el.panel.hidden) closePanel();
-      else if (query) { el.q.value = ''; query = ''; el.qClear.hidden = true; applyFilter(); }
+      else if (dbFilter.q) { el.q.value = ''; dbFilter.q = ''; el.qClear.hidden = true; onFilterChange(); }
     }
   });
 
-  // 창 폭이 바뀌면 패널 스크림 상태 정리
+  // 창 폭이 바뀌면 패널 스크림 상태 정리 + HUD 여백 재계산
+  let rzT = 0;
   window.addEventListener('resize', () => {
     if (!el.panel.hidden) el.panelScrim.hidden = window.innerWidth > 860;
+    clearTimeout(rzT);
+    rzT = setTimeout(() => { applyGraphInsetsOnly(); if (graph && view === 'graph') graph.fit(52); }, 180);
   });
 }
 
-function go(view) {
+function syncFilterBarMaybe() {
+  const sig = filterSignature();
+  if (sig === filterSigCache) {
+    ['#listFilters', '#tagFilters', '#inboxFilters'].forEach(sel => { const r = $(sel); if (r) syncFilterBar(r); });
+  } else renderFilterBars();
+}
+
+function go(v) {
+  const known = ['graph', 'list', 'tags', 'inbox', 'timeline', 'explore'];
+  view = known.includes(v) ? v : 'graph';
   $$('.tab').forEach(t => {
     const on = t.dataset.view === view;
     t.classList.toggle('on', on);
     t.setAttribute('aria-selected', on ? 'true' : 'false');
   });
-  $$('.view').forEach(v => v.classList.toggle('on', v.id === 'view-' + view));
+  $$('.view').forEach(x => x.classList.toggle('on', x.id === 'view-' + view));
   if (view === 'explore') renderDrive();
   if (view === 'graph') setTimeout(() => { graph?.reheat(0.1); }, 60);
+  if (view === 'list' || view === 'tags' || view === 'inbox') {
+    renderSavedViews(); renderFilterBars(); renderActiveView();
+  }
+  if (sheetKind) closeSheet();
 }
 
 /* ───────────── 도우미 ───────────── */

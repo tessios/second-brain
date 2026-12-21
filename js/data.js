@@ -57,6 +57,8 @@ export function normalizeItem(raw, fallbackSource = 'memo') {
     topics: tagged.topics,
     topicScores: tagged.scores.slice(0, 3),
     cluster: tagged.topics[0] || FALLBACK_TOPIC.label,
+    manualCluster: false,          // 사람이 성단을 직접 고정했는지 (applyClusterOverride)
+    reviewStatus: normReviewStatus(raw.review_status || raw.reviewStatus),
     keywords,
     decisions: Number(raw.decisions || 0),
     actions: Number(raw.actions || 0),
@@ -80,6 +82,23 @@ export function normalizeItem(raw, fallbackSource = 'memo') {
 }
 
 const previewText = t => String(t || '').replace(/\s+/g, ' ').trim().slice(0, 42);
+
+export const normReviewStatus = s => {
+  const v = String(s || '').trim().toLowerCase();
+  return (v === 'approved' || v === 'hold' || v === 'pending') ? v : '';
+};
+
+/* 사람이 검토 인박스에서 고른 성단으로 항목을 고정한다 (자동 분류보다 우선). */
+export function applyClusterOverride(it, label) {
+  const c = String(label || '').trim().slice(0, 40);
+  if (!c || !it) return it;
+  const rest = (it.topicScores || []).filter(t => t.label !== c);
+  it.topicScores = [{ label: c, score: 9999 }, ...rest].slice(0, 3);
+  it.topics = [c, ...(it.topics || []).filter(t => t !== c)].slice(0, 3);
+  it.cluster = c;
+  it.manualCluster = true;
+  return it;
+}
 
 /* ── Google Keep Takeout JSON ── */
 export function parseKeepJson(data) {

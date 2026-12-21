@@ -1151,6 +1151,8 @@ export function createGraph(canvas, graph, opt = {}) {
     get linkCount() { return L.length; },
     get hubCount() { return hubs.length; },
     get view() { return { ...view, yaw, pitch, auto }; },
+    /* 지금 화면이 '화면에 꽉 차게' 맞춰진 상태인지 — HUD·창 크기 변경 때 자동 재정렬 판단용 */
+    get fitted() { return view.k <= fitK * 1.06; },
     get size() { return { W, H }; },
     destroy() { cancelAnimationFrame(raf); ro.disconnect(); ac.abort(); }
   };

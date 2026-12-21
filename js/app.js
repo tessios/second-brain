@@ -108,7 +108,7 @@ function applyGraphInsetsOnly() {
 }
 function applyHudInsets() {
   applyGraphInsetsOnly();
-  if (graph) graph.fit(52);
+  if (graph && graph.fitted) graph.fit(52);   // 사용자가 확대해 둔 화면은 건드리지 않는다
 }
 
 function build() {
@@ -1770,7 +1770,7 @@ function wire() {
   window.addEventListener('resize', () => {
     if (!el.panel.hidden) el.panelScrim.hidden = window.innerWidth > 860;
     clearTimeout(rzT);
-    rzT = setTimeout(() => { applyGraphInsetsOnly(); if (graph && view === 'graph') graph.fit(52); }, 180);
+    rzT = setTimeout(() => { applyGraphInsetsOnly(); if (graph && view === 'graph' && graph.fitted) graph.fit(52); }, 180);
   });
 }
 

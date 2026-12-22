@@ -268,9 +268,16 @@ function renderExplore() {
 }
 
 /* ───────────── 건강 점수 · HUD ───────────── */
+/* 오버레이(승인·수정·삭제·빠른 메모)가 점수에 영향을 줄 수 있으면 번들 health 대신 즉석 계산한다 */
+function overlayAffectsHealth() {
+  return memos.items.some(r => r.deleted || r.origin === 'quick'
+    || (r.review && (r.review.status || r.review.cluster))
+    || (r.patch && (r.patch.title !== undefined || r.patch.summary !== undefined
+      || r.patch.body !== undefined || r.patch.keywords !== undefined)));
+}
 function refreshHealth() {
   let h = null;
-  if (bundleHealth && Number.isFinite(Number(bundleHealth.score))) {
+  if (bundleHealth && !overlayAffectsHealth() && Number.isFinite(Number(bundleHealth.score)) && bundleHealth.score !== null && bundleHealth.score !== '') {
     h = normalizeHealthSummary(bundleHealth, items.length);
   }
   health = h || computeHealth(items);
@@ -286,7 +293,9 @@ function statusOf(it) {
 }
 
 const fmtNum = n => {
-  const v = Math.round(Number(n) * 10) / 10;
+  const x = Number(n);
+  if (n == null || n === '' || !Number.isFinite(x)) return '—';
+  const v = Math.round(x * 10) / 10;
   return Number.isInteger(v) ? String(v) : v.toFixed(1);
 };
 const gradeColor = g => ({ A: '#5BE49B', B: '#68C7F2', C: '#E9A23B', D: '#F08A8A' }[g] || '#9aa4b2');
@@ -301,7 +310,7 @@ function healthPanelHtml() {
   return `<div class="hp-sec hp-health">
     <div class="hscore" data-grade="${esc(h.grade)}" style="--gc:${gradeColor(h.grade)}">
       <span class="hscore-num"><b>${fmtNum(h.score)}</b><small>/100</small></span>
-      <span class="hscore-meta"><b>${esc(h.gradeLabel)}</b><small>건강 점수 ${esc(h.grade)}${h.source === 'bundle' ? ' · 번들' : ''}</small></span>
+      <span class="hscore-meta"><b>${esc(h.gradeLabel)}</b><small>${h.grade === '?' ? '메모를 가져오면 점검이 시작됩니다' : `건강 점수 ${esc(h.grade)}${h.source === 'bundle' ? ' · 번들' : ''}`}</small></span>
     </div>
     <div class="hdeduct">
       ${rows || '<div class="hd-row ok"><span>감점 없음</span><b>0</b></div>'}
@@ -771,7 +780,9 @@ async function setReview(id, status) {
   const now = stampAfter((prev && prev.updatedAt) || '');
   const oldRv = (prev && prev.review) || null;
   const cluster = oldRv ? (oldRv.cluster || '') : '';
-  const review = (!st && !cluster) ? null : { status: st, cluster, updatedAt: now };
+  // '검토 대기'로 되돌리면 cleared 표시를 남긴다 — 다른 기기의 옛 approved/hold 가 병합에서 되살아나지 않게.
+  // (patch·patchUpdatedAt 은 건드리지 않는다 — 승인이 다른 기기의 최신 편집을 덮지 않게)
+  const review = st ? { status: st, cluster, updatedAt: now } : { status: '', cluster, updatedAt: now, cleared: true };
   upsertMemo({
     ...(prev || {}),
     id,
@@ -797,16 +808,20 @@ async function saveReviewEdit(id, clusterVal, kwText) {
   if (!it) return;
   const kw = cleanKeywords(String(kwText || '').split(',').map(s => s.trim()).filter(Boolean));
   const cluster = String(clusterVal || '').trim();
-  const next = applyReviewEdit(it, { cluster, keywords: kw });
+  const curKw = cleanKeywords(it.keywords || []);
+  const kwChanged = JSON.stringify(kw) !== JSON.stringify(curKw);
+  // 태그 입력을 실제로 고쳤을 때만 덮는다(빈 배열 = 모두 지움). 그대로면 기존 키워드 유지
+  const next = applyReviewEdit(it, { cluster, keywords: kwChanged ? kw : null });
   const prev = memoRecord(memos, id);
   const now = stampAfter((prev && prev.updatedAt) || '');
   const patch = { ...((prev && prev.patch) || {}) };
-  if (kw.length) patch.keywords = cleanKeywords(next.keywords);
+  if (kwChanged) patch.keywords = cleanKeywords(next.keywords);
   upsertMemo({
     ...(prev || {}),
     id,
     origin: prev ? prev.origin : (String(id).startsWith('memo-') ? 'quick' : 'bundle'),
     patch,
+    ...(kwChanged ? { patchUpdatedAt: stampAfter((prev && prev.patchUpdatedAt) || now) } : {}),
     review: { status: 'approved', cluster, updatedAt: now },
     source: next.source, kind: next.kind, date: next.date, time: next.time,
     deleted: false,
@@ -1322,7 +1337,8 @@ async function saveEdit() {
     time: it.time,
     deleted: false,
     createdAt: (prev && prev.createdAt) || it.importedAt || new Date().toISOString(),
-    updatedAt: stampAfter((prev && prev.updatedAt) || '')
+    updatedAt: stampAfter((prev && prev.updatedAt) || ''),
+    ...(Object.keys(patch).length ? { patchUpdatedAt: stampAfter((prev && (prev.patchUpdatedAt || prev.updatedAt)) || '') } : {})
   });
 
   await store.put([next]);
@@ -1699,7 +1715,7 @@ function wire() {
       patch: { title: it.title, summary: it.summary, body, keywords },
       attachments: atts, removedIds: [],
       source: 'memo', kind: 'memo', date: it.date, time: it.time,
-      deleted: false, createdAt: now.toISOString(), updatedAt: stampAfter('')
+      deleted: false, createdAt: now.toISOString(), updatedAt: stampAfter(''), patchUpdatedAt: now.toISOString()
     });
     const saved = await persistMemos();
     $('#mTitle').value = ''; $('#mBody').value = ''; $('#mTags').value = '';

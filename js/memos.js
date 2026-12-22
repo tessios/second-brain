@@ -58,8 +58,11 @@ export function sanitizeReview(r) {
   const status = normReviewStatus(r.status);
   const cluster = str(r.cluster).trim().slice(0, 40);
   const updatedAt = str(r.updatedAt);
-  if (!status && !cluster) return null;
-  return { status, cluster, updatedAt };
+  const cleared = r.cleared === true || (!status && !cluster);
+  // status·cluster 가 모두 비어도 '초기화했다'는 흔적(cleared)이 있으면 남긴다 —
+  // 그래야 다른 기기의 옛 approved/hold 가 병합에서 되살아나지 않는다.
+  if (!status && !cluster && r.cleared !== true) return null;
+  return { status, cluster, updatedAt, ...(cleared ? { cleared: true } : {}) };
 }
 
 /* 어떤 형태로 저장돼 있어도 읽을 수 있게 */
@@ -90,6 +93,7 @@ export function sanitizeMemos(raw) {
       deleted: it.deleted === true,
       createdAt: str(it.createdAt),
       updatedAt: str(it.updatedAt),
+      patchUpdatedAt: str(it.patchUpdatedAt),
       review: sanitizeReview(it.review)
     });
   });
@@ -98,11 +102,17 @@ export function sanitizeMemos(raw) {
 
 export const patchKeys = rec => Object.keys(rec && rec.patch ? rec.patch : {});
 
-/* 검토 결과는 더 최근에 고친 쪽을 쓴다 */
-function pickReview(a, b) {
+/* 검토 결과 병합 — 더 최근에 고친 쪽의 status 를 쓰고, 성단(cluster)은 최신 쪽에 없으면 이전 값을 살린다.
+   cleared:true 는 '검토 대기로 되돌렸다'는 뜻이라 옛 approved/hold 를 이긴다. */
+function mergeReview(a, b) {
   if (!a) return b || null;
   if (!b) return a;
-  return str(b.updatedAt) >= str(a.updatedAt) ? b : a;
+  const newer = str(b.updatedAt) >= str(a.updatedAt) ? b : a;
+  const older = newer === a ? b : a;
+  const status = newer.status || '';
+  const cluster = newer.cluster || older.cluster || '';
+  const cleared = !!newer.cleared && !status && !newer.cluster;
+  return { status, cluster, updatedAt: newer.updatedAt || older.updatedAt, ...(cleared ? { cleared: true } : {}) };
 }
 
 /* 같은 id 레코드 두 개(원격·로컬)를 하나로 */
@@ -114,7 +124,11 @@ function mergeRecord(a, b) {
   const removed = new Set([...(a.removedIds || []), ...(b.removedIds || [])]);
   const att = new Map();
   [...(older.attachments || []), ...(newer.attachments || [])].forEach(x => { if (!att.has(x.id)) att.set(x.id, x); });
-  const patch = { ...(older.patch || {}), ...(newer.patch || {}) };
+  // patch 는 '패치를 마지막으로 고친 시각'으로 고른다 — 검토(승인)만 한 기기의 낡은 patch 가 최신 편집을 덮지 않게
+  const pKey = r => str(r && r.patchUpdatedAt);   // 없으면 ''(아주 오래됨) — 검토만 한 레코드의 updatedAt 은 patch 시각이 아니다
+  const pNewer = pKey(b) >= pKey(a) ? b : a;
+  const pOlder = pNewer === a ? b : a;
+  const patch = { ...(pOlder.patch || {}), ...(pNewer.patch || {}) };
   const rec = {
     id: newer.id,
     origin: older.origin === 'quick' || newer.origin === 'quick' ? 'quick' : 'bundle',
@@ -128,7 +142,8 @@ function mergeRecord(a, b) {
     deleted: a.deleted || b.deleted,
     createdAt: older.createdAt || newer.createdAt,
     updatedAt: str(newer.updatedAt) >= str(older.updatedAt) ? newer.updatedAt : older.updatedAt,
-    review: pickReview(a.review || null, b.review || null)
+    patchUpdatedAt: str(pNewer.patchUpdatedAt || ''),
+    review: mergeReview(a.review || null, b.review || null)
   };
   return rec;
 }

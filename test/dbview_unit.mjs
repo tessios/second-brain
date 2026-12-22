@@ -46,6 +46,11 @@ t('검토 필터: inbox / unclassified / pending / hold / approved', () => {
   assert.deepEqual(filterItems(items, { ...DEFAULT_FILTER, review: 'hold' }).map(i => i.id), ['5']);
   assert.deepEqual(filterItems(items, { ...DEFAULT_FILTER, review: 'approved' }).map(i => i.id), ['6']);
 });
+t('미분류 필터도 승인된 항목은 뺀다', () => {
+  const arr = [mk({ id: 'q1', keywords: [], topics: [], cluster: '기타·기록' }),
+    mk({ id: 'q2', keywords: [], topics: [], cluster: '기타·기록', reviewStatus: 'approved' })];
+  assert.deepEqual(filterItems(arr, { ...DEFAULT_FILTER, review: 'unclassified' }).map(i => i.id), ['q1']);
+});
 t('인박스 이유·건수 — 승인된 항목은 빠진다', () => {
   assert.equal(inboxReason(items[0]), '');
   assert.equal(inboxReason(items[2]), 'unclassified');
@@ -89,6 +94,13 @@ t('검토 상태 변경과 태그·성단 수정(고정)', () => {
   assert.deepEqual(fixed.keywords, ['용접', '자재']);
   assert.equal(fixed.reviewStatus, 'approved');
   assert.equal(isUnclassified(fixed), false);
+});
+t('태그를 모두 지우기(keywords: [])와 유지(null) 구분', () => {
+  const cleared = applyReviewEdit(items[0], { cluster: '', keywords: [] });
+  assert.deepEqual(cleared.keywords, []);
+  assert.equal(cleared.reviewStatus, 'approved');
+  const kept = applyReviewEdit(items[0], { cluster: '', keywords: null });
+  assert.deepEqual(kept.keywords, ['용접', 'WPS']);
 });
 t('자동 분류로 되돌리기 — 글에서 주제를 다시 뽑는다', () => {
   const raw = normalizeItem({ id: 'z', source: 'doc', title: '배관 용접 절차', summary: '용접 WPS 검토', keywords: ['용접'] }, 'doc');

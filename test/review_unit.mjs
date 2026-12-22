@@ -77,6 +77,37 @@ t('한쪽에만 review 가 있어도 병합에서 남는다', () => {
   assert.equal(r.state.items[0].patch.title, '원격 제목');
 });
 
+t('검토 초기화(cleared)가 다른 기기의 옛 approved 를 이긴다', () => {
+  const r = mergeMemos(
+    { items: [{ id: 'b1', origin: 'bundle', review: { status: 'approved', cluster: '', updatedAt: '2026-12-22T01:00:00Z' }, updatedAt: '2026-12-22T01:00:00Z' }] },
+    { items: [{ id: 'b1', origin: 'bundle', review: { status: '', cluster: '', updatedAt: '2026-12-22T03:00:00Z', cleared: true }, updatedAt: '2026-12-22T03:00:00Z' }] }
+  );
+  const rec = r.state.items[0];
+  assert.equal(rec.review.status, '');
+  assert.equal(rec.review.cleared, true);
+  const out = overlayItems([bundleItem()], r.state);
+  assert.equal(out[0].reviewStatus, '');
+});
+t('상태 변경이 다른 기기의 성단 고정을 지우지 않는다', () => {
+  const r = mergeMemos(
+    { items: [{ id: 'b1', origin: 'bundle', review: { status: 'approved', cluster: '용접', updatedAt: '2026-12-22T01:00:00Z' }, updatedAt: '2026-12-22T01:00:00Z' }] },
+    { items: [{ id: 'b1', origin: 'bundle', review: { status: 'hold', cluster: '', updatedAt: '2026-12-22T02:00:00Z' }, updatedAt: '2026-12-22T02:00:00Z' }] }
+  );
+  const rec = r.state.items[0];
+  assert.equal(rec.review.status, 'hold');
+  assert.equal(rec.review.cluster, '용접');
+});
+t('승인만 한 기기의 낡은 patch 가 다른 기기의 최신 patch 를 덮지 않는다 (patchUpdatedAt)', () => {
+  const r = mergeMemos(
+    // 기기 A: T1 에 본문 패치(patchUpdatedAt=T1)
+    { items: [{ id: 'b1', origin: 'bundle', patch: { body: '최신 본문' }, patchUpdatedAt: '2026-12-22T01:00:00Z', updatedAt: '2026-12-22T01:00:00Z' }] },
+    // 기기 B: 오프라인에서 T2 에 승인만 함(낡은 patch 를 그대로 들고 있음)
+    { items: [{ id: 'b1', origin: 'bundle', patch: { body: '낡은 본문' }, review: { status: 'approved', cluster: '', updatedAt: '2026-12-22T02:00:00Z' }, updatedAt: '2026-12-22T02:00:00Z' }] }
+  );
+  const rec = r.state.items[0];
+  assert.equal(rec.patch.body, '최신 본문');
+  assert.equal(rec.review.status, 'approved');
+});
 t('review 가 null 인 기존 레코드도 그대로 읽는다', () => {
   const s = sanitizeMemos({ items: [{ id: 'b1', origin: 'bundle', patch: { title: 'x' }, review: null }] });
   assert.equal(s.items[0].review, null);

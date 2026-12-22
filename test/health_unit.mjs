@@ -2,7 +2,7 @@
    감점 규칙(중복 제목·중복 링크·공용 참조 링크 제외·깨진 링크·필수 항목·미분류·공백·첨부 링크·구버전)을 확인한다. */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { computeHealth, normalizeHealthSummary, healthGrade, HEALTH_RULES, validHttpUrl } from '../js/health.js';
+import { computeHealth, normalizeHealthSummary, healthGrade, HEALTH_RULES, validHttpUrl, urlKey } from '../js/health.js';
 
 let pass = 0;
 const t = (name, fn) => { try { fn(); pass++; } catch (e) { console.error('FAIL', name, '—', e.message); process.exitCode = 1; } };
@@ -76,9 +76,10 @@ t('규칙 목록은 8개이고 각 항목에 건수·감점이 붙는다', () =>
   assert.equal(h.rules.length, 8);
   assert.ok(h.rules.every(r => typeof r.count === 'number' && typeof r.penalty === 'number'));
 });
-t('빈 목록은 100점', () => {
+t('빈 목록은 100점이 아니라 데이터 없음(null)', () => {
   const e = computeHealth([]);
-  assert.equal(e.score, 100);
+  assert.equal(e.score, null);
+  assert.equal(e.grade, '?');
   assert.equal(e.totalDeduct, 0);
 });
 t('감점 상한이 걸린다 (미분류 97건 → 최대 −12)', () => {
@@ -87,6 +88,30 @@ t('감점 상한이 걸린다 (미분류 97건 → 최대 −12)', () => {
   assert.equal(r.counts.unclassified, 60);
   assert.equal(r.penalties.unclassified, 12);
   assert.equal(r.score, 88);
+});
+t('URL 비교 키 정규화 — 대소문자·끝 슬래시·해시만 다른 링크는 같은 링크', () => {
+  assert.equal(urlKey('https://Example.com/a/?x=1#frag'), urlKey('https://example.com/a?x=1'));
+  const a = computeHealth([mk({ id: 'u1', title: 'u1', path: 'https://Example.com/a/' }),
+    mk({ id: 'u2', title: 'u2', link: 'https://example.com/a#top' })]);
+  assert.equal(a.counts.duplicateUrl, 1);
+});
+t('로컬 경로 http/client.js 는 깨진 링크가 아니다', () => {
+  const a = computeHealth([mk({ id: 'p1', title: 'p1', path: 'http/client.js' })]);
+  assert.equal(a.counts.brokenUrl, 0);
+});
+t('깨진 첨부 URL 은 brokenUrl 로만 세고 missingAttachment 는 링크가 빈 경우만', () => {
+  const a = computeHealth([
+    mk({ id: 'x1', title: 'x1', attachments: [{ id: 'a', name: 'a.pdf', webViewLink: 'http:broken' }] }),
+    mk({ id: 'x2', title: 'x2', attachments: [{ id: 'b', name: 'b.pdf', webViewLink: '' }] })
+  ]);
+  assert.equal(a.counts.brokenUrl, 1);
+  assert.equal(a.counts.missingAttachment, 1);
+});
+t('날짜 검증 — 2026-99-99 는 날짜가 아니다', () => {
+  const a = computeHealth([mk({ id: 'd1', title: 'd1', date: '2026-99-99' })]);
+  assert.equal(a.counts.missingField, 1);
+  const b = computeHealth([mk({ id: 'd2', title: 'd2', date: '2024-02-29' })]);
+  assert.equal(b.counts.missingField, 0);
 });
 t('등급 경계', () => {
   assert.equal(healthGrade(90).grade, 'A');
@@ -107,6 +132,11 @@ t('번들 health 필드를 화면용으로 정규화한다', () => {
   assert.equal(s.rules.find(r => r.key === 'unclassified').penalty, 12);
   assert.equal(s.total, 1160);
   assert.equal(normalizeHealthSummary(null), null);
+  assert.equal(normalizeHealthSummary({ score: '' }, 1), null);
+  assert.equal(normalizeHealthSummary({ score: null }, 1), null);
+  assert.equal(normalizeHealthSummary({ score: 150, max: 100 }, 1).score, 100);
+  assert.equal('details' in normalizeHealthSummary({ score: 70, details: { unclassified: [{ title: 'x' }] } }, 1), true);
+  assert.deepEqual(normalizeHealthSummary({ score: 70, sharedLinks: [{ url: 'https://x', count: 3 }] }, 1).sharedLinks, [{ count: 3 }]);
 });
 
 /* 실제 로컬 번들이 있으면 정본 점수와 맞는지도 본다 (없는 환경이면 건너뜀) */

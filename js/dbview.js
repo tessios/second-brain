@@ -40,9 +40,14 @@ export function reviewStatus(it) {
 }
 export function isUnclassified(it) {
   if (!it) return false;
-  const noTopic = !(it.topics || []).length || it.cluster === FALLBACK_TOPIC.label;
+  const first = (it.topics || [])[0];
+  const noTopic = !first || first === FALLBACK_TOPIC.label || it.cluster === FALLBACK_TOPIC.label;
   const noKw = !(it.keywords || []).length;
   return noTopic || noKw;
+}
+/* 건강 점수·인박스와 같은 기준: 사람이 승인한 항목은 '미분류'에서 빠진다 */
+export function isOpenUnclassified(it) {
+  return isUnclassified(it) && reviewStatus(it) !== 'approved';
 }
 /* 인박스에 왜 있는지 — 승인된 항목은 빈 문자열 */
 export function inboxReason(it) {
@@ -63,9 +68,10 @@ export function withReviewStatus(it, status) {
 /* 태그·성단 수정 결과를 목록 항목에 반영한다.
    cluster: '' 이면 자동 분류(텍스트에서 다시 계산), 아니면 성단 고정.
    keywords: [] 이면 기존 키워드 유지. */
-export function applyReviewEdit(it, { cluster = '', keywords = [] } = {}) {
-  const kw = cleanKeywords(keywords);
-  const base = kw.length ? { ...it, keywords: kw } : { ...it };
+export function applyReviewEdit(it, { cluster = '', keywords = null } = {}) {
+  // keywords: 배열이면 그대로 덮고(빈 배열 = 태그 모두 지움), null/undefined 면 기존 키워드 유지
+  const kw = Array.isArray(keywords) ? cleanKeywords(keywords) : cleanKeywords(it.keywords || []);
+  const base = Array.isArray(keywords) ? { ...it, keywords: kw } : { ...it };
   let next;
   if (cluster) {
     const rest = (base.topicScores || []).filter(t => t.label !== cluster);
@@ -118,7 +124,7 @@ export function filterItems(items, f = DEFAULT_FILTER) {
       else if (rv === 'approved') { if (reviewStatus(it) !== 'approved') continue; }
       else if (rv === 'hold') { if (inboxReason(it) !== 'hold') continue; }
       else if (rv === 'pending') { if (inboxReason(it) !== 'pending') continue; }
-      else if (rv === 'unclassified') { if (!isUnclassified(it)) continue; }
+      else if (rv === 'unclassified') { if (!isOpenUnclassified(it)) continue; }
     }
     if (q && !haystack(it).includes(q)) continue;
     out.push(it);

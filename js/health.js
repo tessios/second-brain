@@ -40,10 +40,21 @@ export function healthGrade(score) {
   return { grade: 'D', label: '점검 필요' };
 }
 
-const normTitle = s => String(s ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
-const isDate = d => /^\d{4}-\d{2}-\d{2}$/.test(String(d || ''));
+const normTitle = s => String(s ?? '').normalize ? String(s ?? '').normalize('NFC').trim().replace(/\s+/g, ' ').toLowerCase()
+  : String(s ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
+/* YYYY-MM-DD 이면서 실제 달력에 있는 날짜인지 (2026-99-99 같은 값은 날짜가 아니다) */
+const isDate = d => {
+  const s = String(d || '');
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+  if (!m) return false;
+  const y = +m[1], mo = +m[2], da = +m[3];
+  if (mo < 1 || mo > 12 || da < 1 || da > 31) return false;
+  const t = new Date(Date.UTC(y, mo - 1, da));
+  return t.getUTCFullYear() === y && t.getUTCMonth() === mo - 1 && t.getUTCDate() === da;
+};
 const isHttp = u => /^https?:\/\//i.test(String(u || '').trim());
-const looksHttp = u => /^https?[:\/]/i.test(String(u || '').trim());
+/* http(s) 로 '시작'하면 검사 대상(로컬 경로 'http/client.js' 같은 것은 아니다) */
+const looksHttp = u => /^https?:/i.test(String(u || '').trim());
 
 export function validHttpUrl(u) {
   const s = String(u || '').trim();
@@ -54,10 +65,22 @@ export function validHttpUrl(u) {
   } catch { return false; }
 }
 
+/* URL 비교 키 — 스킴·호스트 소문자, 해시 제거, 끝 슬래시 정리 (같은 문서가 표기만 달라 갈라지지 않게) */
+export function urlKey(u) {
+  const s = String(u || '').trim();
+  try {
+    const p = new URL(s);
+    let pathname = p.pathname || '/';
+    if (pathname.length > 1 && pathname.endsWith('/')) pathname = pathname.slice(0, -1);
+    return p.protocol + '//' + p.host + pathname + (p.search || '');
+  } catch { return s; }
+}
+
 /* 이 메모가 '미분류'인가 — 성단 주제가 없거나(기타·기록) 키워드가 없음. 사람이 승인했으면 아니다. */
 export function isUnclassifiedItem(it) {
   if (!it || it.reviewStatus === 'approved') return false;
-  const noTopic = !(it.topics || []).length || it.cluster === FALLBACK_TOPIC.label;
+  const first = (it.topics || [])[0];
+  const noTopic = !first || first === FALLBACK_TOPIC.label || it.cluster === FALLBACK_TOPIC.label;
   const noKw = !(it.keywords || []).length;
   return noTopic || noKw;
 }
@@ -107,8 +130,9 @@ export function computeHealth(items) {
       }
       return;
     }
-    if (!urlIds.has(u)) urlIds.set(u, new Set());
-    urlIds.get(u).add(String(it.id));
+    const k = urlKey(u);
+    if (!urlIds.has(k)) urlIds.set(k, new Set());
+    urlIds.get(k).add(String(it.id));
   };
   list.forEach(it => {
     seeUrl(it, 'link', it.link);
@@ -136,7 +160,8 @@ export function computeHealth(items) {
       details.missingField.push({ id: String(it.id), fields: miss, title: it.title || '' });
     }
     if (isUnclassifiedItem(it)) {
-      const noTopic = !(it.topics || []).length || it.cluster === FALLBACK_TOPIC.label;
+      const first = (it.topics || [])[0];
+      const noTopic = !first || first === FALLBACK_TOPIC.label || it.cluster === FALLBACK_TOPIC.label;
       counts.unclassified += 1;
       details.unclassified.push({ id: String(it.id), title: it.title || '', reason: noKwReason(it, noTopic) });
     }
@@ -146,7 +171,8 @@ export function computeHealth(items) {
       details.blankContent.push({ id: String(it.id), title: it.title || '' });
     }
     (it.attachments || []).forEach(a => {
-      if (!isHttp(a && a.webViewLink)) {
+      // 링크가 아예 비었을 때만 '첨부 링크 누락'. http(s) 형식이 깨진 링크는 brokenUrl 에서만 센다(이중 감점 방지)
+      if (!String((a && a.webViewLink) || '').trim()) {
         counts.missingAttachment += 1;
         details.missingAttachment.push({ id: String(it.id), name: (a && a.name) || '' });
       }
@@ -161,6 +187,13 @@ export function computeHealth(items) {
     return { ...r, count, penalty };
   });
   const totalDeduct = Math.round(rules.reduce((n, r) => n + r.penalty, 0) * 100) / 100;
+  if (!list.length) {
+    // 메모가 없으면 '100점 아주 좋음'이 아니라 '데이터 없음'으로 둔다
+    return {
+      score: null, max: HEALTH_MAX, grade: '?', gradeLabel: '데이터 없음',
+      total: 0, counts, penalties, rules, details, sharedLinks, totalDeduct: 0
+    };
+  }
   const score = Math.max(0, Math.round((HEALTH_MAX - totalDeduct) * 10) / 10);
   const g = healthGrade(score);
   return {
@@ -181,8 +214,11 @@ function noKwReason(it, noTopic) {
 /* 번들에 실린 health 필드(health_check.py 산출)를 화면에서 쓰기 좋게 정규화 */
 export function normalizeHealthSummary(raw, total) {
   if (!raw || typeof raw !== 'object') return null;
-  const score = Math.round(Number(raw.score) * 10) / 10;
-  if (!Number.isFinite(score)) return null;
+  if (raw.score == null || raw.score === '') return null;      // 빈 값이 0점으로 둔갑하지 않게
+  const max = Number(raw.max) > 0 ? Number(raw.max) : HEALTH_MAX;
+  const n = Number(raw.score);
+  if (!Number.isFinite(n)) return null;
+  const score = Math.max(0, Math.min(max, Math.round(n * 10) / 10));
   const counts = { ...EMPTY_COUNTS, ...(raw.counts || {}) };
   const penalties = {};
   const rules = HEALTH_RULES.map(r => {
@@ -195,13 +231,14 @@ export function normalizeHealthSummary(raw, total) {
   });
   const g = healthGrade(score);
   return {
-    score, max: Number(raw.max) || HEALTH_MAX,
+    score, max,
     grade: raw.grade || g.grade, gradeLabel: raw.gradeLabel || g.label,
     total: Number(raw.total) || Number(total) || 0,
     counts, penalties, rules,
-    details: raw.details || {},
-    sharedLinks: raw.sharedLinks || [],
-    totalDeduct: rules.reduce((n, r) => n + r.penalty, 0),
+    // details(원문 제목·URL 포함)는 화면에 쓰지 않으므로 번들 health 에서는 들고 오지 않는다
+    details: {},
+    sharedLinks: (raw.sharedLinks || []).map(x => ({ count: Number(x && x.count) || 0 })),
+    totalDeduct: Math.round(rules.reduce((n, r) => n + r.penalty, 0) * 100) / 100,
     source: 'bundle'
   };
 }

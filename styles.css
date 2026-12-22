@@ -767,7 +767,8 @@ textarea:focus, .input:focus { border-color: rgba(255,255,255,.28); }
   .hud-right { gap: 6px; }
   .tabs { max-width: 100%; overflow-x: auto; scrollbar-width: none; }
   .tabs::-webkit-scrollbar { display: none; }
-  .tab { padding: 5px 9px; }
+  .tab { padding: 5px 9px; white-space: nowrap; flex: none; }
+  .db-row > * { min-width: 0; }
 
   .db-wrap { padding: 4px 16px calc(64px + var(--safe-b)); }
   .db-head-row { display: none; }
@@ -789,6 +790,10 @@ textarea:focus, .input:focus { border-color: rgba(255,255,255,.28); }
   .sv-name { flex: 1; width: auto; }
   .fl-sel { max-width: none; flex: 1 1 130px; }
   .ib-reason { margin-left: 0; }
+}
+
+@media (max-width: 480px) {
+  .total { display: none; }
 }
 
 @media (max-width: 400px) {

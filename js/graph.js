@@ -27,14 +27,20 @@ export function buildGraph(items, { maxHubs = 26, minShared = 2, topK = 2 } = {}
   const minHubSize = items.length >= 100 ? 1 : 2;
   // 사람이 검토 인박스에서 직접 고른 성단(manualCluster)은 건수가 적어도 성단으로 살린다
   const manualHubs = new Set(items.filter(it => it.manualCluster && (it.topics || [])[0]).map(it => it.topics[0]));
-  const hubLabels = [...tcount.entries()]
+  const ranked = [...tcount.entries()]
     .filter(([label, c]) => label && (c >= minHubSize || manualHubs.has(label)))
-    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-    .slice(0, maxHubs)
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  const chosen = ranked.slice(0, maxHubs);
+  // 사람이 고른 수동 성단은 상한(maxHubs) 밖이어도 살린다
+  const chosenLabels = new Set(chosen.map(([label]) => label));
+  for (const [label] of ranked) {
+    if (manualHubs.has(label) && !chosenLabels.has(label)) { chosen.push([label, tcount.get(label) || 1]); chosenLabels.add(label); }
+  }
+  const hubLabels = chosen
     .map(([label, count]) => ({ label, count: Math.max(primary.get(label) || 0, 1) }))
     .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
   const noTopic = items.filter(it => !(it.topics || []).length).length;
-  if (noTopic) hubLabels.push({ label: '기타·기록', count: noTopic });
+  if (noTopic && !hubLabels.some(h => h.label === '기타·기록')) hubLabels.push({ label: '기타·기록', count: noTopic });
   const hubSet = new Set(hubLabels.map(h => h.label));
   const hubId = label => 't:' + label;
 
